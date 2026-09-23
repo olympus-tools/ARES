@@ -4,6 +4,7 @@
 #   - make examples
 #   - make test-examples
 #   - make test-requirements
+#   - make sim-interface
 #   - make test-coverage
 #   - make format
 #   - make format-check
@@ -58,6 +59,10 @@ test-examples: setup-venv
 .PHONY: test-requirements
 test-requirements: setup-venv
 	uv run pytest
+
+.PHONY: sim-interface
+sim-interface: setup-venv
+	uv run python -c "from ares.plugins.sim_interface import SimulationRunner; SimulationRunner.load()"
 
 .PHONY: test-coverage
 test-coverage: setup-venv
