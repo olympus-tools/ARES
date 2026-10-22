@@ -34,28 +34,35 @@ limitations under the License:
 """
 
 import ctypes
-import hashlib
 import os
-import platform
 import shutil
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from ares.utils.decorators import safely_run
+from ares.utils.hash import bin_based_hash
 from ares.utils.logger import create_logger
 
 logger = create_logger(name=__name__)
 
-# ctypes prototypes mirroring the C types declared in `sim_interface.c`.
-GTYPE = ctypes.CFUNCTYPE(None)  # GlobalSimFunc
+# environment variables to adapt behavior
+OVERRIDE_ENV = "ARES_SIM_RUNNER"
+CACHE_ENV = "ARES_SIM_RUNNER_CACHE"
+COMPILER_ENV = "ARES_CC"
+COMPILER_CANDIDATES = ("cc", "gcc", "clang")
+
+# ctypes prototypes mirroring the C types declared in `sim_interface.h`.
+GFUNCTYPE = ctypes.CFUNCTYPE(None)  # GlobalSimFunc
 PROGRESS_CB = ctypes.CFUNCTYPE(None, ctypes.c_int)  # ProgressCb(int step_idx)
 
 
-class SignalMapping(ctypes.Structure):
-    """One byte-copy between an ARES buffer and a simulation unit global.
+class CSignalMapping(ctypes.Structure):
+    """Struct connecting ARES data memory and a simulation unit input global.
 
-    Field names and layout must match ``struct SignalMapping`` in
-    ``sim_interface.c``.
+    Field names and layout must match `struct SignalMapping` in
+    `sim_interface.h`.
     """
 
     _fields_ = [
@@ -66,21 +73,21 @@ class SignalMapping(ctypes.Structure):
     ]
 
 
-class SignalList(ctypes.Structure):
-    """An ordered list of signal mappings.
+class CSignalList(ctypes.Structure):
+    """Ordered list of signal mappings datatype.
 
     Field names and layout must match ``struct SignalList`` in
     ``sim_interface.c``.
     """
 
     _fields_ = [
-        ("signals", ctypes.POINTER(SignalMapping)),
+        ("signals", ctypes.POINTER(CSignalMapping)),
         ("num_signals", ctypes.c_int),
     ]
 
 
 @dataclass
-class MappingEntry:
+class PSignalMapping:
     """Python-side description of one signal mapping.
 
     Args:
@@ -99,100 +106,49 @@ class MappingEntry:
     write_once: bool = False
 
 
-def build_signal_list(entries: list[MappingEntry]) -> tuple[SignalList, object]:
-    """Pack ``MappingEntry`` descriptions into a :class:`SignalList`.
+def build_signal_list(entries: list[PSignalMapping]) -> tuple[CSignalList, object]:
+    """Pack `PSignalMapping` descriptions into a :class:`CSignalList`.
 
-    Constructing the mapping inside a caller-held ctypes array is what keeps
-    the raw pointers valid for the duration of a runner call.
+    Returning the CSignalMapping along the CSignalList avoids the garbage collector
+    to clean up the arrays. Pointer stay valid.
+
+    Args:
+        entries (list[PSignalMapping]): List of PythonSide AresSignals mapped for the c-call.
 
     Returns:
-        Tuple of the ready-to-pass ``SignalList`` and the backing ctypes array
-        which the caller must keep alive until the runner call has finished.
+        tuple (tuple[CSignalList, object]): Tuple containing CSignalList and CSignalMapping of corresponding size.
+                                            'object' is necessary since CSignalMapping size changes.
     """
-    array = (SignalMapping * len(entries))()
+    array = (CSignalMapping * len(entries))()  # Allocating memory for the signals
     for i, entry in enumerate(entries):
         slot = array[i]
         slot.data_buffer = entry.data_buffer
         slot.target_global = entry.target_global
         slot.num_bytes = entry.num_bytes
         slot.write_once = entry.write_once
-    signal_list = SignalList(
-        ctypes.cast(array, ctypes.POINTER(SignalMapping)), len(entries)
+    signal_list = CSignalList(
+        ctypes.cast(array, ctypes.POINTER(CSignalMapping)), len(entries)
     )
-    return signal_list, array
-
-
-_OVERRIDE_ENV = "ARES_SIM_RUNNER"
-_CACHE_ENV = "ARES_SIM_RUNNER_CACHE"
-_COMPILER_ENV = "ARES_CC"
-_COMPILER_CANDIDATES = ("cc", "gcc", "clang")
-
-
-def _library_suffix() -> str:
-    """Platform-specific suffix expected by ``ctypes.CDLL``."""
-    if os.name == "nt":
-        return ".dll"
-    if platform.system() == "Darwin":
-        return ".dylib"
-    return ".so"
-
-
-def _cache_dir() -> Path:
-    """Directory used to cache the compiled simulation runner.
-
-    The cache is read straight from ``ARES_SIM_RUNNER_CACHE`` when set (used
-    by the tests to stay hermetic). Otherwise a user-owned cache directory is
-    used (``XDG_CACHE_HOME``/``~/.cache`` on POSIX, ``%LOCALAPPDATA%`` on
-    Windows).
-
-    Why a user cache and not the package directory: the compiled library is a
-    platform-specific build artifact, while the package directory is read-only
-    in site-packages and inside a PyInstaller bundle. Caching by source
-    content hash keeps one compiled artifact per version of the C source and
-    survives across processes.
-    """
-    override = os.environ.get(_CACHE_ENV)
-    if override:
-        return Path(override).expanduser()
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
-    else:
-        base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "ares"
-
-
-def _compiler() -> str | None:
-    """Locate a C compiler, honouring the ``ARES_CC`` override first."""
-    candidates = []
-    configured = os.environ.get(_COMPILER_ENV)
-    if configured:
-        candidates.append(configured)
-    candidates.extend(_COMPILER_CANDIDATES)
-    for candidate in candidates:
-        found = shutil.which(candidate)
-        if found:
-            return found
-    return None
+    return (signal_list, array)
 
 
 class SimulationRunner:
     """Builds and loads the generic C simulation runner.
 
-    The runner is a tiny shared library compiled from ``sim_interface.c``. It
-    is built once, cached in the user cache directory, and reused; if no C
-    compiler is available the caller falls back to the Python stepping loop in
-    :class:`ares.plugins.simunit.SimUnit`.
+    The runner is a tiny shared library compiled from ``sim_interface.c``.
+    It is built once, cached in the user cache directory, and reused;
     """
 
     def __init__(self, library: ctypes.CDLL):
         self._library = library
+        # INFO: hard coded mapping from 'sim_interface.c'
         self._run_global_simulation = library.run_global_simulation
         self._run_global_simulation.argtypes = [
-            ctypes.POINTER(GTYPE),
+            ctypes.POINTER(GFUNCTYPE),
             ctypes.c_int,
             ctypes.c_int,
-            ctypes.POINTER(SignalList),
-            ctypes.POINTER(SignalList),
+            ctypes.POINTER(CSignalList),
+            ctypes.POINTER(CSignalList),
             PROGRESS_CB,
         ]
         self._run_global_simulation.restype = ctypes.c_int
@@ -202,36 +158,44 @@ class SimulationRunner:
         return Path(__file__).with_name("sim_interface.c")
 
     @classmethod
-    def _cached_library_path(cls, source: Path) -> Path:
-        digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
-        return _cache_dir() / f"sim_interface-{digest}{_library_suffix()}"
+    def _cached_library_path(cls, sharedlibpath: Path) -> Path:
+        digest = bin_based_hash(sharedlibpath)[
+            :16
+        ]  # magic numer: 16 to keep filename somewhat short
+        return cls._cache_dir() / f"sim_interface-{digest}{cls._library_suffix()}"
 
     @staticmethod
-    def _try_load(path: Path) -> ctypes.CDLL | None:
-        try:
-            return ctypes.CDLL(str(path))
-        except OSError:
-            return None
+    @safely_run(
+        default_return=None,
+        exception_msg="Loading sim_interface.c library failed.",
+        log=logger,
+    )
+    def _load(path: Path) -> ctypes.CDLL | None:
+        return ctypes.CDLL(str(path))
 
     @classmethod
+    # TODO: check how to implement safely_run here without creating crap on the harddrive
+    # @safely_run(
+    #     default_return=False,
+    #     exception_msg="Compiling the sim_interface.c failed.",
+    #     log=logger,
+    # )
     def _compile(cls, out_path: Path, source: Path) -> bool:
-        compiler = _compiler()
+        compiler = cls._get_compiler()
         if compiler is None:
             logger.warning(
                 "No C compiler found to build the simulation runner (tried %s).",
                 ", ".join(
-                    [os.environ["ARES_CC"]] + list(_COMPILER_CANDIDATES)
-                    if os.environ.get("ARES_CC")
-                    else _COMPILER_CANDIDATES
+                    [os.environ.get(COMPILER_ENV)] + list(COMPILER_CANDIDATES)
+                    if os.environ.get(COMPILER_ENV)
+                    else COMPILER_CANDIDATES
                 ),
             )
             return False
 
-        if os.name == "nt":
+        if os.name == "nt":  # windows
             flags = ["-shared", "-O2"]
-        elif platform.system() == "Darwin":
-            flags = ["-dynamiclib", "-O2"]
-        else:
+        else:  # linux
             flags = ["-shared", "-fPIC", "-O2"]
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -246,7 +210,10 @@ class SimulationRunner:
                 timeout=60,
             )
         except (subprocess.CalledProcessError, OSError) as e:
-            logger.warning("Compiling the simulation runner failed: %s", e)
+            details = ""
+            if isinstance(e, subprocess.CalledProcessError) and e.stderr:
+                details = f" Compiler output: {e.stderr.strip()}"
+            logger.warning("Compiling the simulation runner failed: %s%s", e, details)
             tmp_path.unlink(missing_ok=True)
             return False
         tmp_path.replace(out_path)
@@ -254,20 +221,19 @@ class SimulationRunner:
 
     @classmethod
     def load(cls) -> "SimulationRunner | None":
-        """Build and load the runner library, falling back to ``None``.
+        """Build, load the 'SimulationRunner' library (sim_interface.c compiled).
 
-        The ``ARES_SIM_RUNNER`` environment variable forces the behaviour:
-        ``"python"`` always returns ``None`` (use the Python loop),
-        ``"runner"`` raises if the runner cannot be built/loaded, and an unset
-        or unknown value tries the runner and falls back to ``None``.
+        The behaviour can be adapted via the environment variable 'ARES_SIM_RUNNER':
+            - 'python': python loop is used (no compiler necessary)
+            - 'crunner': c-library is created and used.
 
         Returns:
             A ready-to-use :class:`SimulationRunner`, or ``None`` when the
             Python stepping loop should be used instead.
         """
-        override = os.environ.get(_OVERRIDE_ENV, "").strip().lower()
+        override = os.environ.get(OVERRIDE_ENV, "").strip().lower()
         force_python = override == "python"
-        force_runner = override == "runner"
+        force_crunner = override == "crunner"
 
         if force_python:
             logger.debug("ARES_SIM_RUNNER=python: using the Python loop.")
@@ -279,21 +245,21 @@ class SimulationRunner:
             return None
 
         cached = cls._cached_library_path(source)
-        library = cls._try_load(cached)
+        library = cls._load(cached)
         if library is None and cls._compile(cached, source):
-            library = cls._try_load(cached)
+            library = cls._load(cached)
         if library is None:
-            if force_runner:
+            if force_crunner:
                 raise RuntimeError(
-                    "ARES_SIM_RUNNER=runner but the simulation runner could not "
-                    f"be built from '{source}'."
+                    f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
+                    f"but it could not be built from '{source}'."
                 )
             logger.warning(
                 "C simulation runner unavailable; falling back to the Python loop."
             )
             return None
 
-        logger.debug("C simulation runner loaded from '%s'.", cached)
+        logger.info("C simulation runner loaded from '%s'.", cached)
         return cls(library)
 
     def run(
@@ -301,11 +267,11 @@ class SimulationRunner:
         functions: object,
         num_functions: int,
         sim_steps: int,
-        input_list: SignalList | None,
-        output_list: SignalList | None,
-        progress_cb: PROGRESS_CB | None = None,
+        input_list: CSignalList | None,
+        output_list: CSignalList | None,
+        progress_cb: Callable[[int], None] | None = None,
     ) -> int:
-        """Execute the whole time series in C.
+        """Execute the simulation in C.
 
         Args:
             functions: ctypes array of ``GlobalSimFunc`` entries (the cyclical
@@ -318,7 +284,7 @@ class SimulationRunner:
                 step range.
 
         Returns:
-            The runner's return code (0 on success).
+            The runner's return code (0 :success, 1: fail).
         """
         return self._run_global_simulation(
             functions,
@@ -328,3 +294,35 @@ class SimulationRunner:
             ctypes.byref(output_list) if output_list is not None else None,
             progress_cb,
         )
+
+    @staticmethod
+    def _library_suffix() -> str:
+        if os.name == "nt":
+            return ".dll"
+        return ".so"
+
+    @staticmethod
+    def _cache_dir() -> Path:
+        override = os.environ.get(CACHE_ENV)
+        if override:
+            return Path(override).expanduser()
+        if os.name == "nt":
+            base = Path(
+                os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
+            )
+        else:
+            base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+        return base / "ares"
+
+    @staticmethod
+    def _get_compiler() -> str | None:
+        candidates = []
+        configured = os.environ.get(COMPILER_ENV)
+        if configured:
+            candidates.append(configured)
+        candidates.extend(COMPILER_CANDIDATES)
+        for candidate in candidates:
+            compiler_path = shutil.which(candidate)
+            if compiler_path:
+                return compiler_path
+        return None
