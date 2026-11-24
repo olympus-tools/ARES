@@ -42,9 +42,9 @@ from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.pydantic_models.workflow_model import MergeElement, MergeMode
-from ares.utils.decorators import typechecked_dev as typechecked
 from ares.utils.logger import create_logger
 from ares.utils.progress import AresProgress
+from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
 logger = create_logger(name=__name__)
 
@@ -116,6 +116,8 @@ def get_common_source_hash_combinations(
         list[list[str]]: Unique combinations from at least two merge inputs that
             share an origin hash.
     """
+
+    # source hash -> {merge input index -> hashes derived from that source}
     origin_candidates: dict[str, dict[int, list[str]]] = {}
     for input_index, hash_list in enumerate(hash_lists):
         for hash in hash_list:
@@ -124,7 +126,7 @@ def get_common_source_hash_combinations(
                 continue
             # TODO: Consolidate both interfaces into a shared interface class in a
             # dedicated ticket (get_origin_hashes) and remove this temporary Any cast.
-            origin_hashes = instance.get_origin_hashes(cache=cast(Any, cache))
+            origin_hashes: set[str] = instance.get_origin_hashes(cache=cast(Any, cache))
             for origin_hash in origin_hashes:
                 candidates_by_input = origin_candidates.setdefault(origin_hash, {})
                 candidates_for_input = candidates_by_input.setdefault(input_index, [])
@@ -132,15 +134,18 @@ def get_common_source_hash_combinations(
 
     combinations: list[list[str]] = []
     for candidates_by_input in origin_candidates.values():
+        # a source only linked to a single merge input cannot form a combination
         if len(candidates_by_input) < 2:
             continue
 
+        # candidate lists ordered by merge input, so each combination keeps the input order
         input_candidates = [
             candidates_by_input[input_index]
             for input_index in sorted(candidates_by_input)
         ]
         for combination in product(*input_candidates):
             combination_list = list(combination)
+            # the same combination can be reached via several shared sources
             if combination_list not in combinations:
                 combinations.append(combination_list)
 
