@@ -48,6 +48,13 @@ from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
+from ares.plugins.sim_interface import (
+    GFUNCTYPE,
+    PROGRESS_CB,
+    PSignalMapping,
+    SimulationRunner,
+    build_signal_list,
+)
 from ares.pydantic_models.datadictionary_model import (
     DataDictionaryModel,
     ParameterModel,
@@ -62,6 +69,65 @@ from ares.utils.typechecked_dev import typechecked_dev as typechecked
 logger = create_logger(name=__name__)
 
 AresBaseType = TypeVar("AresBaseType", AresSignal, AresParameter)
+
+
+class _StepProgress:
+    """Tracks progress-bar updates and 10% log messages for both run paths."""
+
+    def __init__(
+        self,
+        progress: AresProgress,
+        time_steps: int,
+        timestamps: np.ndarray,
+        has_data: bool,
+    ):
+        self._progress = progress
+        self._indices = [int(i * (time_steps - 1) / 10 + 0.5) for i in range(11)]
+        self._step = 0
+        self._last_step_idx = -1
+        self._completed = 0
+        self._timestamps = timestamps
+        self._has_data = has_data
+        self._time_real_start = time.perf_counter()
+        self._time_sim_start = float(timestamps[0]) if has_data else 0.0
+
+    def advance(self) -> None:
+        self._completed += 1
+        self._progress.advance(1)
+        self._report(self._completed - 1)
+
+    def advance_to(self, step_idx: int) -> None:
+        steps = step_idx - self._last_step_idx
+        self._last_step_idx = step_idx
+        self._completed += steps
+        self._progress.advance(steps)
+        self._report(step_idx)
+
+    def finish(self, time_steps: int) -> None:
+        remaining = time_steps - self._completed
+        if remaining > 0:
+            self._progress.advance(remaining)
+
+    def _report(self, step_idx: int) -> None:
+        if self._step >= len(self._indices) or step_idx < self._indices[self._step]:
+            return
+        time_real_elapsed = time.perf_counter() - self._time_real_start
+        time_sim_elapsed = (
+            float(self._timestamps[step_idx]) - self._time_sim_start
+            if self._has_data
+            else 0.0
+        )
+        time_speedup_hint = (
+            f" - speedup factor {time_sim_elapsed / time_real_elapsed:.1f}"
+            if time_real_elapsed > 0 and time_sim_elapsed > 0
+            else ""
+        )
+        logger.info(f"Simulation progress: {self._step * 10}%{time_speedup_hint}")
+        self._step += 1
+        self._time_real_start = time.perf_counter()
+        self._time_sim_start = (
+            float(self._timestamps[step_idx]) if self._has_data else 0.0
+        )
 
 
 class SimUnit:
@@ -112,6 +178,7 @@ class SimUnit:
         self.source_name: str | None = source_name
         self._sim_functions_init: list[Any] = []
         self._sim_functions_cyclical: list[Any] = []
+        self._sim_runner: SimulationRunner | None = SimulationRunner.load()
 
         self._dd: DataDictionaryModel = self._load_and_validate_dd(dd_path=dd_path)
         self._library: ctypes.CDLL = self._load_library()
@@ -203,9 +270,8 @@ class SimUnit:
             try:
                 datatype = dd_element_value.datatype
                 size = dd_element_value.size
-                base_ctypes_type = SimUnit.DATATYPES[datatype][0]
+                ctypes_type = SimUnit.DATATYPES[datatype][0]
 
-                ctypes_type = base_ctypes_type
                 for dimension in reversed(size):
                     ctypes_type *= dimension
 
@@ -310,21 +376,23 @@ class SimUnit:
 
         sim_result: dict[str, AresSignal] = {}
         if data:
-            timestamps = np.empty((len(data[0].timestamps),), dtype=np.float32)
-            timestamps[:] = data[0].timestamps
+            timestamps = np.array(data[0].timestamps, dtype=np.float32)
         else:
-            timestamps = np.empty((1,), dtype=np.float32)
-            timestamps[:] = 0.0
-        time_steps = len(timestamps) if data else 1
+            timestamps = np.zeros((1,), dtype=np.float32)
+        time_steps = len(timestamps)
 
         # mapping and casting of signal list
         data_dict = self._list_to_dict(data if data else [])
         mapped_data_dict = self._map_sim_input_data(
-            data_dict=data_dict, time_steps=time_steps
+            data_dict=data_dict,
+            time_steps=time_steps,
+            timestamps=timestamps,
         )
+        # TODO: check if the input_typecase can't be combined with "map_sim_input_data"
         mapped_data_dict = self._input_typecast(
             sim_input=mapped_data_dict, dd_element_dict=self._dd.signals or {}
         )
+        # TODO: check if the input_typecase can't be combined with "map_sim_input_data"
         self._interface_consistency_check(
             interface_dict=mapped_data_dict, direction="Input"
         )
@@ -380,44 +448,29 @@ class SimUnit:
         # running cyclical functions
         if self._sim_functions_cyclical:
             logger.info(f"Running cyclical functions for {time_steps} time steps...")
-            progress_indices = [round(i * (time_steps - 1) / 10) for i in range(11)]
-            progress_step = 0
-            time_real_start = time.perf_counter()
-            time_sim_start = float(timestamps[0]) if data else 0.0
             with AresProgress("Simulation Progress", total=time_steps) as progress:
-                for time_step_idx in range(time_steps):
-                    self._write_base_elements_to_dll(
-                        base_element_dict=mapped_data_dict,
-                        dd_scope=self._dd.signals or {},
-                        time_step_idx=time_step_idx,
+                step_progress = _StepProgress(
+                    progress=progress,
+                    time_steps=time_steps,
+                    timestamps=timestamps,
+                    has_data=bool(data),
+                )
+                if self._sim_runner is not None:
+                    self._run_c_runner(
+                        sim_result=sim_result,
+                        mapped_data_dict=mapped_data_dict,
+                        output_signals=output_signals,
+                        time_steps=time_steps,
+                        progress=step_progress,
                     )
-                    for sim_function in self._sim_functions_cyclical:
-                        sim_function()
-                    step_result = self._read_dll_interface()
-                    for signal in output_signals:
-                        sim_result[signal].value[time_step_idx] = step_result[signal]
-
-                    progress.advance()
-                    if time_step_idx >= progress_indices[progress_step]:
-                        time_real_elapsed = time.perf_counter() - time_real_start
-                        time_sim_elapsed = (
-                            float(timestamps[time_step_idx]) - time_sim_start
-                            if data
-                            else 0.0
-                        )
-                        time_speedup_hint = (
-                            f" - speedup factor {time_sim_elapsed / time_real_elapsed:.1f}"
-                            if time_real_elapsed > 0 and time_sim_elapsed > 0
-                            else ""
-                        )
-                        logger.info(
-                            f"Simulation progress: {progress_step * 10}%{time_speedup_hint}"
-                        )
-                        progress_step += 1
-                        time_real_start = time.perf_counter()
-                        time_sim_start = (
-                            float(timestamps[time_step_idx]) if data else 0.0
-                        )
+                else:
+                    self._run_python_runner(
+                        sim_result=sim_result,
+                        mapped_data_dict=mapped_data_dict,
+                        output_signals=output_signals,
+                        time_steps=time_steps,
+                        progress=step_progress,
+                    )
 
         self._interface_consistency_check(interface_dict=sim_result, direction="Output")
 
@@ -425,7 +478,115 @@ class SimUnit:
         return list(sim_result.values())
 
     @typechecked
-    def _list_to_dict(self, items: list[AresBaseType]) -> dict[str, AresBaseType]:
+    def _run_python_runner(
+        self,
+        sim_result: dict[str, AresSignal],
+        mapped_data_dict: dict[str, AresSignal],
+        output_signals: list[str],
+        time_steps: int,
+        progress: _StepProgress,
+    ) -> None:
+        """Steps the simulation in Python, copying one time step at a time."""
+        for time_step_idx in range(time_steps):
+            self._write_base_elements_to_dll(
+                base_element_dict=mapped_data_dict,
+                dd_scope=self._dd.signals or {},
+                time_step_idx=time_step_idx,
+            )
+            for sim_function in self._sim_functions_cyclical:
+                sim_function()
+            step_result = self._read_dll_interface()
+            for signal in output_signals:
+                sim_result[signal].value[time_step_idx] = step_result[signal]
+            progress.advance()
+
+    @typechecked
+    def _run_c_runner(
+        self,
+        sim_result: dict[str, AresSignal],
+        mapped_data_dict: dict[str, AresSignal],
+        output_signals: list[str],
+        time_steps: int,
+        progress: _StepProgress,
+    ) -> None:
+        """Steps the whole time series in one native call via the simulation runner."""
+        if self._sim_runner is None or self._dll_interface is None:
+            return
+
+        input_entries: list[PSignalMapping] = []
+        input_buffers: list[np.ndarray] = []
+        for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
+            if dd_element_name not in mapped_data_dict:
+                continue
+            if dd_element_value.type not in ["in", "inout"]:
+                continue
+            value = np.ascontiguousarray(mapped_data_dict[dd_element_name].value)
+            input_buffers.append(value)
+            input_entries.append(
+                PSignalMapping(
+                    data_buffer=value.ctypes.data,
+                    target_global=ctypes.addressof(
+                        self._dll_interface[dd_element_name]
+                    ),
+                    num_bytes=self._mapping_num_bytes(value, dd_element_value.size),
+                )
+            )
+
+        output_entries: list[PSignalMapping] = []
+        output_buffers: list[np.ndarray] = []
+        for signal in output_signals:
+            value = np.ascontiguousarray(sim_result[signal].value)
+            output_buffers.append(value)
+            output_entries.append(
+                PSignalMapping(
+                    data_buffer=value.ctypes.data,
+                    target_global=ctypes.addressof(self._dll_interface[signal]),
+                    num_bytes=self._mapping_num_bytes(
+                        value, self._dd.signals[signal].size
+                    ),
+                )
+            )
+
+        signal_lists = (
+            build_signal_list(input_entries),
+            build_signal_list(output_entries),
+        )
+        input_list = signal_lists[0][0]
+        output_list = signal_lists[1][0]
+
+        c_functions = (GFUNCTYPE * len(self._sim_functions_cyclical))()
+        for idx, sim_function in enumerate(self._sim_functions_cyclical):
+            c_functions[idx] = GFUNCTYPE(
+                ctypes.cast(sim_function, ctypes.c_void_p).value
+            )
+
+        def callback(step_idx: int) -> None:
+            progress.advance_to(step_idx)
+
+        progress_cb = PROGRESS_CB(callback)
+        status = self._sim_runner.run(
+            functions=c_functions,
+            num_functions=len(self._sim_functions_cyclical),
+            sim_steps=time_steps,
+            input_list=input_list,
+            output_list=output_list,
+            progress_cb=progress_cb,
+        )
+        progress.finish(time_steps)
+        if status != 0:
+            raise RuntimeError(f"C simulation runner failed with status {status}.")
+
+    @staticmethod
+    def _mapping_num_bytes(value: np.ndarray, size: list[int]) -> int:
+        """Bytes transferred per time step = itemsize times element count."""
+        element_count = 1
+        for dim in size:
+            element_count *= dim
+        return element_count * value.dtype.itemsize
+
+    @staticmethod
+    @typechecked
+    def _list_to_dict(items: list[AresBaseType]) -> dict[str, AresBaseType]:
         """Converts a list of AresSignal or AresParameter objects to a dictionary keyed by label.
 
         Args:
@@ -451,7 +612,10 @@ class SimUnit:
     )
     @typechecked
     def _map_sim_input_data(
-        self, data_dict: dict[str, AresSignal], time_steps: int
+        self,
+        data_dict: dict[str, AresSignal],
+        time_steps: int,
+        timestamps: np.ndarray,
     ) -> dict[str, AresSignal]:
         """Maps the provided input data to the expected simulation variables from the DD.
 
@@ -461,18 +625,13 @@ class SimUnit:
         Args:
             data_dict (dict[str, AresSignal]): Dictionary of input signals keyed by signal label.
             time_steps (int): The total number of simulation steps.
+            timestamps (np.ndarray): Timestamps vector
 
         Returns:
             dict[str, AresSignal]: A dictionary of mapped AresSignal objects.
         """
 
         mapped_data_dict: dict[str, AresSignal] = {}
-
-        timestamps = (
-            data_dict[next(iter(data_dict))].timestamps
-            if data_dict
-            else np.arange(time_steps, dtype=np.float64)
-        )
 
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             try:
@@ -486,12 +645,11 @@ class SimUnit:
                     logger.debug(
                         f"Data dictionary signal '{dd_element_name}' could be mapped to the original signal in data source.",
                     )
+                    mapped = True
                     continue
 
                 if dd_element_value.mapping_alternatives:
                     for alternative_value in dd_element_value.mapping_alternatives:
-                        mapped = False
-
                         if isinstance(alternative_value, str):
                             if alternative_value in data_dict:
                                 mapped_data_dict[dd_element_name] = data_dict[
@@ -585,12 +743,11 @@ class SimUnit:
                     logger.debug(
                         f"Data dictionary parameter '{dd_element_name}' could be mapped to the original parameter in parameter sourcee.",
                     )
+                    mapped = True
                     continue
 
                 if dd_element_value.mapping_alternatives:
                     for alternative_value in dd_element_value.mapping_alternatives:
-                        mapped = False
-
                         if isinstance(alternative_value, str):
                             if alternative_value in parameter_dict:
                                 mapped_parameter_dict[dd_element_name] = parameter_dict[

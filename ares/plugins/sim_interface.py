@@ -224,14 +224,24 @@ class SimulationRunner:
         """Build, load the 'SimulationRunner' library (sim_interface.c compiled).
 
         The behaviour can be adapted via the environment variable 'ARES_SIM_RUNNER':
-            - 'python': python loop is used (no compiler necessary)
-            - 'crunner': c-library is created and used.
+            - 'python': the Python per-step loop is used (no compiler necessary)
+            - 'crunner': the C simulation runner is required; failure is an error
+            - 'auto' or 'runner': try the C runner, fall back to Python
+
+        Raises:
+            ValueError: If 'ARES_SIM_RUNNER' holds an unknown value.
+            RuntimeError: If 'crunner' was forced but the runner is unavailable.
 
         Returns:
             A ready-to-use :class:`SimulationRunner`, or ``None`` when the
             Python stepping loop should be used instead.
         """
         override = os.environ.get(OVERRIDE_ENV, "").strip().lower()
+        if override not in ("", "python", "crunner", "auto", "runner"):
+            raise ValueError(
+                f"{OVERRIDE_ENV}={override!r} is invalid; expected 'python', "
+                "'crunner', 'auto' or 'runner'."
+            )
         force_python = override == "python"
         force_crunner = override == "crunner"
 
@@ -241,6 +251,11 @@ class SimulationRunner:
 
         source = cls._source_path()
         if not source.exists():
+            if force_crunner:
+                raise RuntimeError(
+                    f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
+                    f"but '{source}' is missing."
+                )
             logger.debug("sim_interface.c not found: using the Python loop.")
             return None
 

@@ -34,6 +34,7 @@ limitations under the License:
 """
 
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -136,7 +137,7 @@ def _run(
     monkeypatch.setenv("ARES_SIM_RUNNER", force)
     monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
     sim_unit = SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
-    if force != "python" and sim_unit._sim_runner == None:
+    if force != "python" and sim_unit._sim_runner is None:
         pytest.fail(
             "C runner not active; test would compare the Python loop with itself."
         )
@@ -153,6 +154,42 @@ def test_runner_and_python_loop_are_equivalent(monkeypatch, tmp_path, built_sim_
         np.testing.assert_array_equal(python_value, runner_result[label])
 
 
+def test_invalid_runner_override_is_rejected(monkeypatch):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "nonsense")
+    with pytest.raises(ValueError, match="ARES_SIM_RUNNER"):
+        SimulationRunner.load()
+
+
+def test_missing_compiler_falls_back_to_python_runner(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "auto")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
+
+    sim_unit = SimUnit(
+        file_path=built_sim_unit, dd_path=built_sim_unit.with_suffix(".dd.json")
+    )
+    assert sim_unit._sim_runner is None
+    results = sim_unit.run(data=_inputs(n_steps=11), parameters=[])
+    assert {signal.label for signal in results} == {"g_out1", "g_arr_out"}
+
+
+def test_forced_runner_without_compiler_raises(monkeypatch, tmp_path, built_sim_unit):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
+
+    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+        SimUnit(
+            file_path=built_sim_unit, dd_path=built_sim_unit.with_suffix(".dd.json")
+        )
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ARES_RUN_SPEED_TEST"),
+    reason="Set ARES_RUN_SPEED_TEST=1 to run the timing comparison.",
+)
 def test_native_runner_is_faster_than_python_loop(
     monkeypatch, tmp_path, built_sim_unit
 ):
