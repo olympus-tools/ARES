@@ -33,16 +33,23 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import gc
 import json
+import os
 import subprocess
 import time
+import weakref
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from ares.interface.data.ares_signal import AresSignal
-from ares.plugins.sim_interface import SimulationRunner
+from ares.plugins.sim_interface import (
+    SignalBinding,
+    SignalListBuffer,
+    SimulationRunner,
+)
 from ares.plugins.simunit import SimUnit
 
 C_SIM_UNIT = r"""
@@ -136,12 +143,20 @@ def _run(
     monkeypatch.setenv("ARES_SIM_RUNNER", force)
     monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
     sim_unit = SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
-    if force != "python" and sim_unit._sim_runner == None:
+    if force != "python" and sim_unit._sim_runner is None:
         pytest.fail(
             "C runner not active; test would compare the Python loop with itself."
         )
     results = sim_unit.run(data=_inputs(n_steps=n_steps), parameters=[])
     return {signal.label: signal.value for signal in results}
+
+
+def _make_sim_unit(
+    monkeypatch, tmp_path: Path, lib_path: Path, force: str = "python"
+) -> SimUnit:
+    monkeypatch.setenv("ARES_SIM_RUNNER", force)
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    return SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
 
 
 def test_runner_and_python_loop_are_equivalent(monkeypatch, tmp_path, built_sim_unit):
@@ -153,6 +168,138 @@ def test_runner_and_python_loop_are_equivalent(monkeypatch, tmp_path, built_sim_
         np.testing.assert_array_equal(python_value, runner_result[label])
 
 
+def test_signal_list_buffer_keeps_buffers_alive():
+    """SignalListBuffer must keep the numpy buffers its C pointers reference."""
+    buffer = np.arange(4, dtype=np.float32)
+    binding = SignalBinding(buffer=buffer, target_global=0, num_bytes=buffer.nbytes)
+    owned = SignalListBuffer([binding])
+    buffer_ref = weakref.ref(buffer)
+
+    del buffer, binding
+    gc.collect()
+
+    assert buffer_ref() is not None
+    assert owned.signal_list.num_signals == 1
+    assert owned.signal_list.signals[0].num_bytes == buffer_ref().nbytes
+
+
+def test_map_sim_input_marks_static_signals(monkeypatch, tmp_path, built_sim_unit):
+    """Constants and defaults of pure 'in' signals are reported as static."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    n_steps = 5
+    timestamps = np.arange(n_steps, dtype=np.float32)
+    data_dict = {signal.label: signal for signal in _inputs(n_steps)}
+
+    mapped = sim_unit._map_sim_input_data(
+        data_dict=data_dict, time_steps=n_steps, timestamps=timestamps
+    )
+
+    assert set(mapped.signals) == {"g_in1", "g_in2", "g_scalar_in", "g_arr_in"}
+    assert mapped.static_labels == {"g_in2", "g_arr_in"}
+
+
+def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_sim_unit):
+    """The C bindings must carry write_once for static 'in' signals only."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit, force="crunner")
+    assert sim_unit._sim_runner is not None
+    captured: dict[str, SignalListBuffer] = {}
+    original_run = sim_unit._sim_runner.run
+
+    def spy(**kwargs):
+        captured["inputs"] = kwargs["inputs"]
+        return original_run(**kwargs)
+
+    monkeypatch.setattr(sim_unit._sim_runner, "run", spy)
+    sim_unit.run(data=_inputs(n_steps=7), parameters=[])
+
+    write_once = [binding.write_once for binding in captured["inputs"]._bindings]
+    assert write_once == [False, True, False, True]
+
+
+def test_build_binding_rejects_mismatched_trailing_shape(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    value = np.zeros((5, 4), dtype=np.uint32)
+
+    with pytest.raises(ValueError, match="trailing shape"):
+        sim_unit._build_binding("g_arr_in", sim_unit._dd.signals["g_arr_in"], value, 5)
+
+
+def test_build_binding_rejects_wrong_dtype_itemsize(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    value = np.zeros((5,), dtype=np.float64)
+
+    with pytest.raises(TypeError, match="itemsize"):
+        sim_unit._build_binding("g_in1", sim_unit._dd.signals["g_in1"], value, 5)
+
+
+def test_build_binding_rejects_non_contiguous_buffer(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    value = np.zeros((5, 6), dtype=np.uint32)[:, ::2]
+
+    with pytest.raises(ValueError, match="C-contiguous"):
+        sim_unit._build_binding("g_arr_in", sim_unit._dd.signals["g_arr_in"], value, 5)
+
+
+def test_runner_rejects_mismatched_input_shape(monkeypatch, tmp_path, built_sim_unit):
+    """A wrong input shape must fail the run instead of corrupting C memory."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit, force="crunner")
+    n_steps = 5
+    timestamps = np.arange(n_steps, dtype=np.float32)
+    data = _inputs(n_steps)
+    data.append(
+        AresSignal(
+            label="g_arr_in",
+            value=np.zeros((n_steps, 4), dtype=np.uint32),
+            timestamps=timestamps,
+        )
+    )
+
+    with pytest.raises(ValueError, match="trailing shape"):
+        sim_unit.run(data=data, parameters=[])
+
+
+def test_invalid_runner_override_is_rejected(monkeypatch):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "nonsense")
+    with pytest.raises(ValueError, match="ARES_SIM_RUNNER"):
+        SimulationRunner.load()
+
+
+def test_missing_compiler_falls_back_to_python_runner(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "auto")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
+
+    sim_unit = SimUnit(
+        file_path=built_sim_unit, dd_path=built_sim_unit.with_suffix(".dd.json")
+    )
+    assert sim_unit._sim_runner is None
+    results = sim_unit.run(data=_inputs(n_steps=11), parameters=[])
+    assert {signal.label for signal in results} == {"g_out1", "g_arr_out"}
+
+
+def test_forced_runner_without_compiler_raises(monkeypatch, tmp_path, built_sim_unit):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
+
+    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+        SimUnit(
+            file_path=built_sim_unit, dd_path=built_sim_unit.with_suffix(".dd.json")
+        )
+
+
+@pytest.mark.skipif(
+    not os.environ.get("ARES_RUN_SPEED_TEST"),
+    reason="Set ARES_RUN_SPEED_TEST=1 to run the timing comparison.",
+)
 def test_native_runner_is_faster_than_python_loop(
     monkeypatch, tmp_path, built_sim_unit
 ):

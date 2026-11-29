@@ -37,9 +37,10 @@ import ctypes
 import os
 import shutil
 import subprocess
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+import numpy.typing as npt
 
 from ares.utils.decorators import safely_run
 from ares.utils.hash import bin_based_hash
@@ -77,7 +78,7 @@ class CSignalList(ctypes.Structure):
     """Ordered list of signal mappings datatype.
 
     Field names and layout must match ``struct SignalList`` in
-    ``sim_interface.c``.
+    ``sim_interface.h``.
     """
 
     _fields_ = [
@@ -86,60 +87,69 @@ class CSignalList(ctypes.Structure):
     ]
 
 
-@dataclass
-class PSignalMapping:
-    """Python-side description of one signal mapping.
+@dataclass(frozen=True)
+class SignalBinding:
+    """One ARES buffer bound to a simulation-unit global.
+
+    The ``buffer`` reference is the ownership anchor: it keeps the NumPy
+    memory that the C side accesses alive for as long as this binding (and any
+    :class:`SignalListBuffer` holding it) exists.
 
     Args:
-        data_buffer: Address (int) of the C-contiguous ARES buffer whose first
-            axis is the time dimension. Row source for inputs, row sink for
-            outputs.
+        buffer: C-contiguous array whose first axis is the time dimension.
+            Row source for inputs, row sink for outputs.
         target_global: Address (int) of the simulation unit's global variable.
         num_bytes: Bytes transferred per time step (= itemsize * element count).
         write_once: When True the copy happens once before the loop. Only valid
-            for inputs; ``data_buffer`` then points at the single value/array.
+            for inputs; 'buffer' then holds the single value/array.
     """
 
-    data_buffer: int
+    buffer: npt.NDArray
     target_global: int
     num_bytes: int
     write_once: bool = False
 
 
-def build_signal_list(entries: list[PSignalMapping]) -> tuple[CSignalList, object]:
-    """Pack `PSignalMapping` descriptions into a :class:`CSignalList`.
+class SignalListBuffer:
+    """Owns a :class:`CSignalList` and every memory region it points to.
 
-    Returning the CSignalMapping along the CSignalList avoids the garbage collector
-    to clean up the arrays. Pointer stay valid.
+    A ``CSignalList`` only stores raw pointers. This container keeps both the
+    ``SignalBinding`` objects (and therefore their NumPy buffers) and the
+    backing ``CSignalMapping`` array alive, so the pointers stay valid for the
+    duration of the C call.
 
     Args:
-        entries (list[PSignalMapping]): List of PythonSide AresSignals mapped for the c-call.
-
-    Returns:
-        tuple (tuple[CSignalList, object]): Tuple containing CSignalList and CSignalMapping of corresponding size.
-                                            'object' is necessary since CSignalMapping size changes.
+        bindings (list[SignalBinding]): Python-side signal mappings to pack.
     """
-    array = (CSignalMapping * len(entries))()  # Allocating memory for the signals
-    for i, entry in enumerate(entries):
-        slot = array[i]
-        slot.data_buffer = entry.data_buffer
-        slot.target_global = entry.target_global
-        slot.num_bytes = entry.num_bytes
-        slot.write_once = entry.write_once
-    signal_list = CSignalList(
-        ctypes.cast(array, ctypes.POINTER(CSignalMapping)), len(entries)
-    )
-    return (signal_list, array)
+
+    def __init__(self, bindings: list[SignalBinding]) -> None:
+        self._bindings = bindings
+        self._mappings = (CSignalMapping * len(bindings))()
+        for slot, binding in zip(self._mappings, bindings):
+            slot.data_buffer = binding.buffer.ctypes.data
+            slot.target_global = binding.target_global
+            slot.num_bytes = binding.num_bytes
+            slot.write_once = binding.write_once
+        self.signal_list = CSignalList(
+            ctypes.cast(self._mappings, ctypes.POINTER(CSignalMapping)),
+            len(bindings),
+        )
 
 
 class SimulationRunner:
     """Builds and loads the generic C simulation runner.
 
-    The runner is a tiny shared library compiled from ``sim_interface.c``.
-    It is built once, cached in the user cache directory, and reused;
+    The runner is a tiny shared library compiled from 'sim_interface.c'.
+    It is built once, cached in the user cache directory, and reused.
     """
 
     def __init__(self, library: ctypes.CDLL):
+        """Wraps a loaded runner library (sim_interface.c) and
+           binds its native entry point.
+
+        Args:
+            library (ctypes.CDLL): Loaded 'sim_interface' shared library.
+        """
         self._library = library
         # INFO: hard coded mapping from 'sim_interface.c'
         self._run_global_simulation = library.run_global_simulation
@@ -174,13 +184,16 @@ class SimulationRunner:
         return ctypes.CDLL(str(path))
 
     @classmethod
-    # TODO: check how to implement safely_run here without creating crap on the harddrive
-    # @safely_run(
-    #     default_return=False,
-    #     exception_msg="Compiling the sim_interface.c failed.",
-    #     log=logger,
-    # )
     def _compile(cls, out_path: Path, source: Path) -> bool:
+        """Compiles 'sim_interface.c' into 'out_path'.
+
+        Args:
+            out_path (Path): Destination path for the compiled shared library.
+            source (Path): Path to the C source file.
+
+        Returns:
+            bool: 'True' when compilation succeeded, 'False' otherwise.
+        """
         compiler = cls._get_compiler()
         if compiler is None:
             logger.warning(
@@ -224,14 +237,24 @@ class SimulationRunner:
         """Build, load the 'SimulationRunner' library (sim_interface.c compiled).
 
         The behaviour can be adapted via the environment variable 'ARES_SIM_RUNNER':
-            - 'python': python loop is used (no compiler necessary)
-            - 'crunner': c-library is created and used.
+            - 'python': the Python per-step loop is used (no compiler necessary)
+            - 'crunner': the C simulation runner is required; failure is an error
+            - 'auto': try the C runner, fall back to Python
+
+        Raises:
+            ValueError: If 'ARES_SIM_RUNNER' holds an unknown value.
+            RuntimeError: If 'crunner' was forced but the runner is unavailable.
 
         Returns:
             A ready-to-use :class:`SimulationRunner`, or ``None`` when the
             Python stepping loop should be used instead.
         """
         override = os.environ.get(OVERRIDE_ENV, "").strip().lower()
+        if override not in ("", "python", "crunner", "auto"):
+            raise ValueError(
+                f"{OVERRIDE_ENV}={override!r} is invalid; expected 'python', "
+                "'crunner', 'auto'."
+            )
         force_python = override == "python"
         force_crunner = override == "crunner"
 
@@ -241,6 +264,11 @@ class SimulationRunner:
 
         source = cls._source_path()
         if not source.exists():
+            if force_crunner:
+                raise RuntimeError(
+                    f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
+                    f"but '{source}' is missing."
+                )
             logger.debug("sim_interface.c not found: using the Python loop.")
             return None
 
@@ -264,22 +292,22 @@ class SimulationRunner:
 
     def run(
         self,
-        functions: object,
+        functions: ctypes.Array,
         num_functions: int,
         sim_steps: int,
-        input_list: CSignalList | None,
-        output_list: CSignalList | None,
-        progress_cb: Callable[[int], None] | None = None,
+        inputs: SignalListBuffer | None,
+        outputs: SignalListBuffer | None,
+        progress_cb: PROGRESS_CB | None = None,
     ) -> int:
         """Execute the simulation in C.
 
         Args:
-            functions: ctypes array of ``GlobalSimFunc`` entries (the cyclical
+            functions: ctypes array of 'GlobalSimFunc' entries (the cyclical
                 simulation functions) which must outlive this call.
-            num_functions: Number of entries in ``functions``.
+            num_functions: Number of entries in 'functions'.
             sim_steps: Number of time steps to simulate.
-            input_list: Input signal mappings, or ``None`` for no inputs.
-            output_list: Output signal mappings, or ``None`` for no outputs.
+            inputs: Owned input signal mappings, or 'None' for no inputs.
+            outputs: Owned output signal mappings, or 'None' for no outputs.
             progress_cb: Optional callback fired at the 10% boundaries of the
                 step range.
 
@@ -290,8 +318,8 @@ class SimulationRunner:
             functions,
             num_functions,
             sim_steps,
-            ctypes.byref(input_list) if input_list is not None else None,
-            ctypes.byref(output_list) if output_list is not None else None,
+            ctypes.byref(inputs.signal_list) if inputs is not None else None,
+            ctypes.byref(outputs.signal_list) if outputs is not None else None,
             progress_cb,
         )
 
@@ -316,6 +344,13 @@ class SimulationRunner:
 
     @staticmethod
     def _get_compiler() -> str | None:
+        """Finds available C compiler on system.
+           Available compilers are defined/can be changed
+           through environment variable 'COMPILER_CANDIDATES'.
+
+        Returns:
+            str | None: Resolved compiler path, or 'None' if none was found.
+        """
         candidates = []
         configured = os.environ.get(COMPILER_ENV)
         if configured:
