@@ -86,8 +86,11 @@ build-executable: setup-venv
 		--paths submodules/dcmi \
 		--copy-metadata ares \
 		--add-data "ares/plugins/simunit.py$(PATHSEP)ares/plugins" \
+		--add-data "ares/plugins/sim_interface.c$(PATHSEP)ares/plugins" \
+		--add-data "ares/plugins/sim_interface.h$(PATHSEP)ares/plugins" \
 		--add-data "ares/plugins/merge.py$(PATHSEP)ares/plugins" \
 		--hidden-import "ares.pydantic_models.datadictionary_model" \
+		--hidden-import "ares.plugins.sim_interface" \
 		--hidden-import "ares.utils.select_signals_by_source_priority" \
 		--hidden-import "dcmi" \
 		--hidden-import "dcmi.dcmi" \

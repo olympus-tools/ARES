@@ -109,6 +109,7 @@ include = ["ares*"]
 ares = [
     "py.typed",
     "plugins/sim_interface.c",
+    "plugins/sim_interface.h",
 ]
 
 [tool.pytest.ini_options]
