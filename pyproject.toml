@@ -106,7 +106,11 @@ dcmi = { path = "submodules/dcmi", editable = true }
 include = ["ares*"]
 
 [tool.setuptools.package-data]
-ares = ["py.typed"]
+ares = [
+    "py.typed",
+    "plugins/sim_interface.c",
+    "plugins/sim_interface.h",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

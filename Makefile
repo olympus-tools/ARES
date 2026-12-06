@@ -4,6 +4,7 @@
 #   - make examples
 #   - make test-examples
 #   - make test-requirements
+#   - make sim-interface
 #   - make test-coverage
 #   - make format
 #   - make format-check
@@ -59,6 +60,10 @@ test-examples: setup-venv
 test-requirements: setup-venv
 	uv run pytest
 
+.PHONY: sim-interface
+sim-interface: setup-venv
+	uv run python -c "from ares.plugins.sim_interface import SimulationRunner; SimulationRunner.load()"
+
 .PHONY: test-coverage
 test-coverage: setup-venv
 	NUMBA_DISABLE_JIT=1 uv run pytest --cov --cov-report=html --cov-report=term-missing
@@ -81,8 +86,11 @@ build-executable: setup-venv
 		--paths submodules/dcmi \
 		--copy-metadata ares \
 		--add-data "ares/plugins/simunit.py$(PATHSEP)ares/plugins" \
+		--add-data "ares/plugins/sim_interface.c$(PATHSEP)ares/plugins" \
+		--add-data "ares/plugins/sim_interface.h$(PATHSEP)ares/plugins" \
 		--add-data "ares/plugins/merge.py$(PATHSEP)ares/plugins" \
 		--hidden-import "ares.pydantic_models.datadictionary_model" \
+		--hidden-import "ares.plugins.sim_interface" \
 		--hidden-import "ares.utils.select_signals_by_source_priority" \
 		--hidden-import "dcmi" \
 		--hidden-import "dcmi.dcmi" \
