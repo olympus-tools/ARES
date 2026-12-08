@@ -1,4 +1,39 @@
-"""Download executable artifacts built from the tagged release commit."""
+r"""
+________________________________________________________________________
+|                                                                      |
+|               $$$$$$\  $$$$$$$\  $$$$$$$$\  $$$$$$\                  |
+|              $$  __$$\ $$  __$$\ $$  _____|$$  __$$\                 |
+|              $$ /  $$ |$$ |  $$ |$$ |      $$ /  \__|                |
+|              $$$$$$$$ |$$$$$$$  |$$$$$\    \$$$$$$\                  |
+|              $$  __$$ |$$  __$$< $$  __|    \____$$\                 |
+|              $$ |  $$ |$$ |  $$ |$$ |      $$\   $$ |                |
+|              $$ |  $$ |$$ |  $$ |$$$$$$$$\ \$$$$$$  |                |
+|              \__|  \__|\__|  \__|\________| \______/                 |
+|                                                                      |
+|              Automated Rapid Embedded Simulation (c)                 |
+|______________________________________________________________________|
+
+Copyright 2025 olympus-tools contributors. Dependencies and licenses
+are listed in the NOTICE file:
+
+    https://github.com/olympus-tools/ARES/blob/master/NOTICE
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License:
+
+    https://github.com/olympus-tools/ARES/blob/master/LICENSE
+"""
+
+# Download executable artifacts built from the tagged release commit.
 
 import argparse
 import json
@@ -251,7 +286,9 @@ def download_release_executables(version: str, dist_dir: Path) -> list[Path]:
 
 def main() -> None:
     """Download the Windows and Linux release executables."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Download executable artifacts built from the tagged release commit."
+    )
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     downloaded_files = download_release_executables(args.version, Path("dist"))
