@@ -384,7 +384,9 @@ class SimUnit:
             progress_step = 0
             time_real_start = time.perf_counter()
             time_sim_start = float(timestamps[0]) if data else 0.0
-            with AresProgress("Simulation Progress", total=time_steps) as progress:
+            with AresProgress(
+                "Simulation Progress", total=time_steps, percentage=True
+            ) as progress:
                 for time_step_idx in range(time_steps):
                     self._write_base_elements_to_dll(
                         base_element_dict=mapped_data_dict,

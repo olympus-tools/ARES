@@ -45,14 +45,27 @@ from rich.progress import (
     BarColumn,
     Progress,
     SpinnerColumn,
+    Task,
     TaskID,
     TextColumn,
     TimeElapsedColumn,
 )
+from rich.text import Text
 
 from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
 BAR_WIDTH = 80
+
+
+class _AmountColumn(TextColumn):
+    """Render either item counts or whole percentages for each task."""
+
+    @typechecked
+    def render(self, task: Task) -> Text:
+        """Render the progress amount according to the task's display mode."""
+        if task.fields["percentage"]:
+            return Text(f"{int(task.percentage)}%")
+        return super().render(task)
 
 
 class AresProgress:
@@ -64,12 +77,13 @@ class AresProgress:
     _lock = threading.RLock()
 
     @typechecked
-    def __init__(self, description: str, total: int):
+    def __init__(self, description: str, total: int, *, percentage: bool = False):
         """Create a task in the shared renderer.
 
         Args:
             description: Label shown beside the progress bar.
             total: Number of units the task represents.
+            percentage: Display completed units as a whole percentage.
         """
         if total < 0:
             raise ValueError("Progress total must be non-negative.")
@@ -82,17 +96,19 @@ class AresProgress:
                     SpinnerColumn(),
                     TextColumn("{task.description}"),
                     BarColumn(bar_width=BAR_WIDTH),
-                    TextColumn("{task.completed:,.0f}/{task.total:,.0f}"),
+                    _AmountColumn("{task.completed:,.0f}/{task.total:,.0f}"),
                     TimeElapsedColumn(),
                     console=console,
                     disable=not console.is_terminal,
                     redirect_stdout=False,
-                    redirect_stderr=False,
+                    redirect_stderr=True,
                 )
 
             self._renderer = self.__class__._renderer
             self._base_description = description
-            self._task_id: TaskID = self._renderer.add_task(description, total=total)
+            self._task_id: TaskID = self._renderer.add_task(
+                description, total=total, percentage=percentage
+            )
             if self.__class__._active_tasks == 0:
                 self._renderer.start()
             self.__class__._active_tasks += 1
