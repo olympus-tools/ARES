@@ -60,10 +60,10 @@ PROGRESS_CB = ctypes.CFUNCTYPE(None, ctypes.c_int)  # ProgressCb(int step_idx)
 
 
 class CSignalMapping(ctypes.Structure):
-    """Struct connecting ARES data memory and a simulation unit input global.
+    """Struct connecting ARES data memory and a simulation unit global.
 
-    Field names and layout must match `struct SignalMapping` in
-    `sim_interface.h`.
+    Used for both inputs and outputs: fields and layout must match
+    `struct SignalMapping` in `sim_interface.h`.
     """
 
     _fields_ = [
@@ -90,8 +90,9 @@ class CSignalList(ctypes.Structure):
 @dataclass(frozen=True)
 class SignalBinding:
     """One ARES buffer bound to a simulation-unit global.
+    Python-side implementation of 'CSignalMapping'.
 
-    The ``buffer`` reference is the ownership anchor: it keeps the NumPy
+    The 'buffer' reference is the ownership anchor: it keeps the NumPy
     memory that the C side accesses alive for as long as this binding (and any
     :class:`SignalListBuffer` holding it) exists.
 
@@ -99,9 +100,11 @@ class SignalBinding:
         buffer: C-contiguous array whose first axis is the time dimension.
             Row source for inputs, row sink for outputs.
         target_global: Address (int) of the simulation unit's global variable.
-        num_bytes: Bytes transferred per time step (= itemsize * element count).
-        write_once: When True the copy happens once before the loop. Only valid
-            for inputs; 'buffer' then holds the single value/array.
+        num_bytes: Bytes transferred per time step (= dtype itemsize * number of
+            elements per row, i.e. the product of the data-dictionary size).
+        write_once: When True the copy happens once before the loop. Only
+            honoured for inputs; only the first row (index 0) of 'buffer' is
+            copied and later rows are ignored.
     """
 
     buffer: npt.NDArray
@@ -196,7 +199,7 @@ class SimulationRunner:
         """
         compiler = cls._get_compiler()
         if compiler is None:
-            logger.warning(
+            logger.debug(
                 "No C compiler found to build the simulation runner (tried %s).",
                 ", ".join(
                     [os.environ.get(COMPILER_ENV)] + list(COMPILER_CANDIDATES)
@@ -306,8 +309,10 @@ class SimulationRunner:
                 simulation functions) which must outlive this call.
             num_functions: Number of entries in 'functions'.
             sim_steps: Number of time steps to simulate.
-            inputs: Owned input signal mappings, or 'None' for no inputs.
-            outputs: Owned output signal mappings, or 'None' for no outputs.
+            inputs: Owned input signal mappings (pass an empty 'SignalListBuffer'
+                for no inputs; the C runner rejects a NULL list).
+            outputs: Owned output signal mappings (pass an empty
+                'SignalListBuffer' for no outputs).
             progress_cb: Optional callback fired at the 10% boundaries of the
                 step range.
 

@@ -46,7 +46,7 @@ typedef void (*GlobalSimFunc)(void);
 typedef void (*ProgressCb)(int step_idx);
 
 /*
- * Struct connecting ARES data memory and a simulation unit input global.
+ * Struct connecting ARES data memory and a simulation unit global.
  *
  * input:  `data_buffer` is the time-indexed input series;
  *         `target_global` receives its copy (ARES -> simulation unit).
@@ -54,10 +54,12 @@ typedef void (*ProgressCb)(int step_idx);
  *          (simulation unit -> ARES)
  */
 typedef struct {
-    void *data_buffer;   // ARES buffer - AresSignal,
-                         // consists of [(float) timestamps, (any) data]
+    void *data_buffer;   // ARES buffer - AresSignal value data (time-indexed,
+                         // row 0 is the first time step; timestamps are not
+                         // passed to C)
     void *target_global; // address of the simulation unit's global data variable
-    size_t num_bytes;    // bytes transferred per time step = bytesize + dimension
+    size_t num_bytes;    // bytes transferred per time step = dtype itemsize *
+                         // number of elements per row (product of DD size)
     bool write_once;     // copy once before the loop instead of every step (init-value)
 } SignalMapping;
 

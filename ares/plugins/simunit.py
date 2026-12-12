@@ -85,7 +85,8 @@ class MappedSignals:
 
 
 class _StepProgress:
-    """Tracks progress-bar updates and 10% log messages for both run paths."""
+    """Tracks progress-bar updates and 10% log messages for both run paths.
+    Should only available inside 'simunit.py'."""
 
     def __init__(
         self,
@@ -140,6 +141,7 @@ class _StepProgress:
 
     def _report(self, step_idx: int) -> None:
         """Logs a 10% boundary message when the step index reaches one.
+         Necessary to report progress back from processes outside of ares (e.g. c-simulation).
 
         Args:
             step_idx (int): Zero-based index of the step that just completed.
@@ -385,6 +387,10 @@ class SimUnit:
 
         It processes input data, writes it to the C interface, calls the simulation
         function for each time step, and reads the output back as AresSignal objects.
+        It processes input data, writes it to the C interface, does a consistency check
+        and calls the simulations function for each time step
+        - c-runner:         data handling is done in C (fast, compiler is mandatory)
+        - python-runner:    data handling is done in python (slower, compiler not mandatory)
 
         Args:
             data (list[AresSignal] | None): List of AresSignal objects containing input signals with timestamps,
@@ -515,8 +521,7 @@ class SimUnit:
     ) -> None:
         """Steps the simulation in Python, copying one time step at a time.
 
-        Static inputs are written once before the loop; the remaining inputs are
-        written per step, mirroring the C runner's ``write_once`` behaviour.
+        Static inputs are written once before the loop;
         """
         dynamic_labels = set(mapped_data_dict) - static_labels
         if static_labels:
@@ -550,7 +555,10 @@ class SimUnit:
         progress: _StepProgress,
         static_labels: set[str],
     ) -> None:
-        """Steps the whole time series in one native call via the simulation runner."""
+        """Steps the whole time series in one native call via the simulation runner.
+
+        Static inputs are written once before the loop;
+        """
         input_bindings: list[SignalBinding] = []
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             if dd_element_name not in mapped_data_dict:
