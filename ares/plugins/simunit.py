@@ -701,10 +701,13 @@ class SimUnit:
     ) -> MappedSignals:
         """Maps the provided input data to the expected simulation variables from the DD.
 
-        This method handles missing signals by checking for alternative names or assigning
-        a default static value of 0. Labels whose value is a constant alternative or the
-        default are reported in ``static_labels`` (pure ``in`` signals only), so the
-        runners can copy them once instead of every step.
+        This method handles missing signals by checking for alternative names or, for
+        pure ``in`` signals, assigning a default static value of 0. Unmapped ``inout``
+        signals are left untouched, so the simulation unit keeps ownership of their
+        value instead of receiving a synthesized input every step. Labels whose value
+        is a constant alternative or the default are reported in ``static_labels``
+        (pure ``in`` signals only), so the runners can copy them once instead of every
+        step.
 
         Args:
             data_dict (dict[str, AresSignal]): Dictionary of input signals keyed by signal label.
@@ -767,6 +770,12 @@ class SimUnit:
                             break
 
                 if not mapped:
+                    if dd_element_value.type == "inout":
+                        logger.debug(
+                            f"Data dictionary inout signal '{dd_element_name}' has no "
+                            "input mapping; leaving its value to the simulation unit.",
+                        )
+                        continue
                     default_init_value = 0
                     size = dd_element_value.size
                     np_dtype = self.DATATYPES[dd_element_value.datatype][1]

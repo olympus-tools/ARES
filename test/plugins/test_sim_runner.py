@@ -61,9 +61,11 @@ int32_t g_scalar_in = 0;
 uint32_t g_arr_in[3] = {0, 0, 0};
 double g_out1 = 0.0;
 uint32_t g_arr_out[3] = {0, 0, 0};
+int32_t g_inout = 0;
 
 void ares_simunit_init_1(void) {
   g_out1 = 0.0;
+  g_inout = 0;
 }
 
 void ares_simunit_cyclical_1(void) {
@@ -71,6 +73,7 @@ void ares_simunit_cyclical_1(void) {
   for (int i = 0; i < 3; i++) {
     g_arr_out[i] = g_arr_in[i] + 1u;
   }
+  g_inout += 1;
 }
 """
 
@@ -96,6 +99,7 @@ DD = {
         },
         "g_out1": {"type": "out", "datatype": "double", "size": []},
         "g_arr_out": {"type": "out", "datatype": "uint32", "size": [3]},
+        "g_inout": {"type": "inout", "datatype": "int32", "size": []},
     },
     "parameters": {},
 }
@@ -198,6 +202,29 @@ def test_map_sim_input_marks_static_signals(monkeypatch, tmp_path, built_sim_uni
     assert mapped.static_labels == {"g_in2", "g_arr_in"}
 
 
+def test_unmapped_inout_is_left_to_the_simulation_unit(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Unmapped inout signals must not receive a synthesized per-step input."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    n_steps = 5
+    timestamps = np.arange(n_steps, dtype=np.float32)
+    data_dict = {signal.label: signal for signal in _inputs(n_steps)}
+
+    mapped = sim_unit._map_sim_input_data(
+        data_dict=data_dict, time_steps=n_steps, timestamps=timestamps
+    )
+
+    assert "g_inout" not in mapped.signals
+    assert "g_inout" not in mapped.static_labels
+
+    results = sim_unit.run(data=_inputs(n_steps=n_steps), parameters=[])
+    values = {signal.label: signal.value for signal in results}
+    np.testing.assert_array_equal(
+        values["g_inout"], np.arange(1, n_steps + 1, dtype=np.int32)
+    )
+
+
 def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_sim_unit):
     """The C bindings must carry write_once for static 'in' signals only."""
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit, force="crunner")
@@ -282,7 +309,7 @@ def test_missing_compiler_falls_back_to_python_runner(
     )
     assert sim_unit._sim_runner is None
     results = sim_unit.run(data=_inputs(n_steps=11), parameters=[])
-    assert {signal.label for signal in results} == {"g_out1", "g_arr_out"}
+    assert {signal.label for signal in results} == {"g_out1", "g_arr_out", "g_inout"}
 
 
 def test_forced_runner_without_compiler_raises(monkeypatch, tmp_path, built_sim_unit):
