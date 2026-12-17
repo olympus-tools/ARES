@@ -1,110 +1,59 @@
-> **⚠️ This tool is currently under active development!**
->
-> The first official release is not yet available but you are welcome to use ARES as a beta version. Please stay tuned for updates and be aware that features and documentation may change frequently. If you encounter bugs or have feature requests, please report them via the issue tracker. Your feedback is highly appreciated!
-
-
 # ARES
 The **A**utomated **R**apid **E**mbedded **S**imulation project is a tool for performing open-loop simulations of software components. The primary application area is the development of software components for embedded applications.
 
 * [1. Installation](#1-installation)
 * [2. Usage](#2-usage)
 * [3. Architecture](#3-architecture)
-* [4. Bug & Feature Report](#4-get-in-touch-with-us)
-* [5. Contributing](#5-contribution-to-the-ares-project)
-* [6. Workflows](#6-workflows)
-    * [6.1. General Workflow Rules](#61-general-workflow-rules)
-    * [6.2. Workflow Elements](#62-workflow-elements)
-* [7. Examples](#7-examples)
-    * [7.1. Open-Loop Simulation](#71-open-loop-simulation)
-    * [7.2. Detailed Examples](#72-detailed-examples)
-* [8. Future Developments](#8-future-developments)
-* [9. License](#9-license)
+* [4. Contributing & Support](#4-contributing--support)
+* [5. Workflows](#5-workflows)
+    * [5.1. General Workflow Rules](#51-general-workflow-rules)
+    * [5.2. Workflow Elements](#52-workflow-elements)
+* [6. Examples](#6-examples)
+    * [6.1. Open-Loop Simulation](#61-open-loop-simulation)
+    * [6.2. Detailed Examples](#62-detailed-examples)
+* [7. Future Developments](#7-future-developments)
+* [8. License](#8-license)
 
 ## 1. Installation
 
-ARES is currently under active development and is distributed as a source package. The recommended way to use ARES is within a Python virtual environment.
+ARES runs on Linux and Windows. Download the release archive `ares-<version>-release.zip` from [GitHub Releases](https://github.com/olympus-tools/ARES/releases). It contains the Python wheel, the source distribution, standalone executables, checksums and the third-party license file.
 
-### 1.1. Prerequisites
+### 1.1. Standalone Executable
 
-Before setting up ARES, ensure your system meets the following requirements:
+No Python installation is required. Extract the archive and run the executable for your platform (`ares` on Linux, `ares.exe` on Windows).
 
-*   **Operating System**: Linux, Windows
-*   **Python**: Version equal 3.13.7 or higher and lower than 3.14
-*   **Build Tools**: `make` (only required for **Option A: Automated Setup**)
-*   **uv**: `uv` package manger alternative to pip, further information see [here](https://docs.astral.sh/uv/))
-*   **Repository**: Clone ARES with its submodules:
-    ```bash
-    git clone --recurse-submodules https://github.com/olympus-tools/ARES.git ares
-    cd ares
-    ```
+### 1.2. Python Package
 
-### 1.2. Installation in Virtual Environment (Recommended)
-
-Using a virtual environment is recommended to avoid conflicts with system packages. You can set this up automatically or manually.
-
-Choose one of the following setup options from the repository root:
-
-#### Option A: Via Makefile
+Requires Python `>=3.13.7,<3.15`. Install the wheel from the archive into a virtual environment:
 
 ```bash
-make setup-venv
-```
-
-#### Option B: Via uv
-
-```bash
-uv sync --all-extras
-```
-
-#### Option C: Via Python
-
-Create and activate a virtual environment:
-
-```bash
-# Create
+# Create virtual environment
 python -m venv .venv
 
-# Activate on Linux/macOS
+# Activate on Linux
 source .venv/bin/activate
 
-# Activate in Windows PowerShell
+# Activate on Windows (PowerShell)
 .\.venv\Scripts\Activate.ps1
 
-# Activate in Windows Command Prompt
-.\.venv\Scripts\activate.bat
+# Install ARES
+python -m pip install ares-<version>-py3-none-any.whl
 ```
 
-Then install ARES and its release dependencies:
+### 1.3. Development Setup
 
-```bash
-python -m pip install -e ".[release]"
-```
+To work on ARES itself, see the development setup in [CONTRIBUTING.md](https://github.com/olympus-tools/ARES/blob/master/CONTRIBUTING.md#11-development-setup).
 
 ## 2. Usage
 
 ARES is primarily used via its Command Line Interface (CLI). The main command is `pipeline`, which executes a simulation workflow defined in a JSON file.
 
-The command depends on how you set up the environment. If you used the Makefile or
-`uv`, run ARES commands with `uv run`. If you created and activated the virtual
-environment manually, run `ares` directly without the `uv run` prefix.
+The examples below use `ares`. In a development environment created with `make setup-venv` or `uv`, prefix the command with `uv run` (for example `uv run ares --version`).
 
-The global `-v`/`--version` option prints the installed ARES version:
-
-```bash
-# Makefile or uv setup (Option A/B)
-uv run ares --version
-
-# Manually created and activated virtual environment (Option C)
-ares --version
-```
 
 ### Pipeline Command
 
 ```bash
-# Makefile or uv setup (Option A/B)
-uv run ares pipeline --workflow <path_to_workflow.json> [OPTIONS]
-
-# Manually created and activated virtual environment (Option C)
 ares pipeline --workflow <path_to_workflow.json> [OPTIONS]
 ```
 
@@ -121,7 +70,7 @@ ares pipeline --workflow <path_to_workflow.json> [OPTIONS]
 ### Example
 
 ```bash
-uv run ares pipeline -wf ./my_workflow.json -o ./results --log-level 10
+ares pipeline -wf ./my_workflow.json -o ./results --log-level 10
 ```
 
 ## 3. Architecture
@@ -137,19 +86,19 @@ The architecture uses design patterns like **Flyweight** (hash-based caching), *
 
 📖 **For detailed architecture documentation** including system diagrams, class structures, and design decisions, see [architecture.md](./architecture.md).
 
-## 4. Get in touch with us
+## 4. Contributing & Support
+
+We are committed to a welcoming and inclusive community. To contribute to the ARES project, please see the [CONTRIBUTING.md](https://github.com/olympus-tools/ARES/blob/master/CONTRIBUTING.md) file for details.
+
+To get in touch with us:
 
 - [Support Request](https://github.com/olympus-tools/ARES/issues/new?template=support_request.md)
 - [Bug Report](https://github.com/olympus-tools/ARES/issues/new?template=bug_report.md)
 - [Feature Request](https://github.com/olympus-tools/ARES/issues/new?template=feature_request.md)
 
-## 5. Contribution to the ares project
+## 5. Workflows
 
-We are committed to a welcoming and inclusive community. To contribute to the ARES project, please see the [CONTRIBUTING.md](https://github.com/olympus-tools/ARES/blob/master/CONTRIBUTING.md) file for details.
-
-## 6. Workflows
-
-### 6.1. General Workflow Rules
+### 5.1. General Workflow Rules
 
 ARES pipelines are defined using a JSON file, referred to as a **Workflow**. The workflow structure is a dictionary where:
 *   **Keys**: Unique identifiers (names) for each workflow element.
@@ -157,7 +106,7 @@ ARES pipelines are defined using a JSON file, referred to as a **Workflow**. The
 
 Elements can define dependencies on other elements. The ARES pipeline analyzes these dependencies to determine the correct execution order automatically.
 
-### 6.2. Workflow Elements
+### 5.2. Workflow Elements
 
 Each element in the workflow must adhere to a specific schema defined by the ARES Pydantic models. The `type` field is mandatory and determines the validation rules.
 
@@ -242,11 +191,11 @@ Merges data and parameters from multiple workflow elements by creating all possi
 | `resample_method`          | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling merged signals. Defaults to `"linear"`. |
 | `resample_tolerance`       | No         | `int`       |                     | Number of time steps tolerated as maximum deviation during resampling validation. Must be ≥ 0. |
 
-## 7. Examples
+## 6. Examples
 
-### 7.1. Open-Loop Simulation
+### 6.1. Open-Loop Simulation
 
-The following diagram illustrates an example of an open-loop simulation workflow. It demonstrates how parameters and data are fed into simulation units, and how the output of one unit can serve as input for another.
+The following diagram illustrates an example of an open-loop simulation workflow. It demonstrates how parameters and data are fed into simulation units, how the output of one unit can serve as input for another, and how a merge element combines the simulation output with the source data into the output data file.
 
 ```mermaid
 flowchart LR
@@ -255,7 +204,9 @@ flowchart LR
     PARAM1 --> SWU2(SW Unit 2)
     MEAS1(Data 1) --> SWU1
     SWU1 --> SWU2
-    SWU2 --> MEAS2(Data 2)
+    SWU2 --> MERGE1(Merge 1)
+    MEAS1 --> MERGE1
+    MERGE1 --> MEAS2(Data 2)
 
     PARAM2(Parameters 2) --> SWU3(SW Unit 3)
     PARAM2 --> SWU4(SW Unit 4)
@@ -272,6 +223,7 @@ flowchart LR
     classDef Data           color:#1e9bec, stroke:#1e9bec;
     classDef SW_Unit        color:#d30000, stroke:#d30000;
     classDef Plugin         color:#e5d300, stroke:#e5d300;
+    classDef Merge          color:#7b2d8b, stroke:#7b2d8b;
 
     class PARAM1 Parameters;
     class PARAM2 Parameters;
@@ -284,13 +236,14 @@ flowchart LR
     class SWU4 SW_Unit;
     class SWU5 SW_Unit;
     class PLUGIN1 Plugin;
+    class MERGE1 Merge;
 ```
 
-### 7.2. Detailed Examples
+### 6.2. Detailed Examples
 
 For a detailed explanation of the example applications, please refer to [README.md](https://github.com/olympus-tools/ARES/blob/master/examples/README.md).
 
-## 8. Future Developments
+## 7. Future Developments
 
 ARES is constantly evolving. Future developments will focus on:
 *   **Closed-Loop Simulation**: Enabling feedback loops where the output of a simulation unit influences its own input in subsequent steps.
@@ -300,22 +253,10 @@ ARES is constantly evolving. Future developments will focus on:
 *   **Enhanced Plugin System**: More built-in plugins for common tasks like plotting and reporting.
 *   **Performance Optimization**: Parallel execution of independent workflow branches.
 
-## 9. License
+## 8. License
 
 This project is licensed under the Apache License 2.0 — see the [LICENSE](https://github.com/olympus-tools/ARES/blob/master/LICENSE) file for details.
 
 ### Third-Party Dependencies
 
-This project includes or depends on third-party software components. All dependencies and their respective licenses are documented in the [NOTICE](https://github.com/olympus-tools/ARES/blob/master/NOTICE) file in accordance with Apache License 2.0 requirements.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
+This project includes or depends on third-party software components. Their licenses are listed in `THIRD_PARTY_LICENSES.txt`, which is shipped with every release archive (see [GitHub Releases](https://github.com/olympus-tools/ARES/releases)).

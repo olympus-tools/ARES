@@ -27,8 +27,56 @@ Before you begin, please read our [Code of Conduct](CODE_OF_CONDUCT.md) to ensur
 
 ### 1.1 Development Setup
 
-For installation and setup instructions, see the
-[Installation](README.md#1-installation) section in the README.
+**Prerequisites:**
+
+- Linux or Windows
+- Python `>=3.13.7,<3.15`
+- [uv](https://docs.astral.sh/uv/) (not required for Option C)
+- `make` (only required for Option A)
+- Git, to clone the repository with its submodules:
+
+```bash
+git clone --recurse-submodules https://github.com/olympus-tools/ARES.git ares
+cd ares
+```
+
+Use a virtual environment to avoid conflicts with system packages. Choose one
+of the following options from the repository root:
+
+**Option A: Via Makefile**
+
+```bash
+make setup-venv
+```
+
+**Option B: Via uv**
+
+```bash
+uv sync --all-extras
+```
+
+**Option C: Via Python**
+
+```bash
+# Create
+python -m venv .venv
+
+# Activate on Linux/macOS
+source .venv/bin/activate
+
+# Activate in Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+
+# Activate in Windows Command Prompt
+.\.venv\Scripts\activate.bat
+
+# Install ARES with its release dependencies
+python -m pip install -e ".[release]"
+```
+
+Options A and B install all extras (including `debug`). Run ARES with
+`uv run ares ...`. With Option C, activate the environment and run `ares ...`
+directly.
 
 **VSCode Debugging (optional):** If you use Visual Studio Code, launch
 configurations for debugging the examples are already set up in
@@ -138,7 +186,7 @@ By contributing to ARES, you agree that your contributions will be licensed unde
 
 All contributions must include appropriate copyright headers as defined in `.github/instructions/`. Your submissions are understood to be under the same [Apache 2.0 License](LICENSE) that covers the project.
 
-For more details, see the [License section in the README](README.md#9-license).
+For more details, see the [License section in the README](README.md#8-license).
 
 ---
 
