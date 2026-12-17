@@ -338,6 +338,11 @@ class DataElement(BaseElement):
             DataElement: The validated model instance.
         """
         if self.mode == "read":
+            for field in ("stepsize", "resample_method", "resample_tolerance"):
+                if field in self.model_fields_set:
+                    raise ValueError(
+                        f"Field '{field}' is only allowed for mode='write'."
+                    )
             if not self.file_path:
                 raise ValueError("Field 'file_path' is required for mode='read'.")
             else:

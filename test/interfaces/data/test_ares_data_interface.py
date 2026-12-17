@@ -498,7 +498,6 @@ class TestAresDataInterfaceWfElementHandler:
             mode="read",
             file_path=[test_file],
             label_filter=None,
-            stepsize=None,
             vstack_pattern=None,
         )
         AresDataInterface.wf_element_handler(wf_element)

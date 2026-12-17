@@ -43,11 +43,60 @@ from pydantic import BaseModel, Field, ValidationError
 from ares.core.workflow import Workflow
 from ares.pydantic_models.workflow_model import (
     BaseElement,
+    DataElement,
     MergeElement,
     MergeMode,
     PluginElement,
     SimUnitElement,
 )
+
+
+# TEST: data element resampling options
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("stepsize", 10),
+        ("resample_method", "linear"),
+        ("resample_tolerance", 0),
+        ("stepsize", None),
+        ("resample_method", None),
+        ("resample_tolerance", None),
+    ],
+)
+def test_data_read_rejects_resampling_fields(field: str, value: object) -> None:
+    """Tests that resampling fields cannot be specified for read elements."""
+    with pytest.raises(ValidationError, match=field):
+        DataElement.model_validate(
+            {"mode": "read", "file_path": ["input.mf4"], field: value}
+        )
+
+
+def test_data_read_without_resampling_fields() -> None:
+    """Tests that read elements remain valid without resampling fields."""
+    element = DataElement.model_validate({"mode": "read", "file_path": ["input.mf4"]})
+
+    assert element.mode == "read"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"stepsize": 10, "resample_method": "linear", "resample_tolerance": 0},
+        {"stepsize": None, "resample_method": None, "resample_tolerance": None},
+    ],
+)
+def test_data_write_allows_optional_resampling_fields(
+    options: dict[str, object],
+) -> None:
+    """Tests that write elements accept optional resampling settings."""
+    element = DataElement.model_validate(
+        {"mode": "write", "data": ["source"], "output_format": "mf4", **options}
+    )
+
+    assert element.mode == "write"
+    for field, value in options.items():
+        assert getattr(element, field) == value
 
 
 # TEST: runtime field reset

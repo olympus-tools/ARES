@@ -173,9 +173,9 @@ Handles time-dependent signal data (e.g., measurement files, time-series). These
 | `data`            | If `write` | `list[str]` |                     | List of element names to write to file.             |
 | `output_format`    | If `write` | `str`       | `"mf4"`             | Target file format.                                 |
 | `label_filter`     | No         | `list[str]` |                     | Filter specific signals by name or pattern.         |
-| `stepsize`         | No         | `int`       |                     | Resampling step size in ms.                         |
-| `resample_method`  | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling signals. Defaults to `"linear"`. |
-| `resample_tolerance` | No       | `int`       |                     | Number of time steps tolerated as maximum deviation during resampling validation. Must be ≥ 0. |
+| `stepsize`         | No         | `int`       |                     | Resampling step size in ms; only allowed for `write`. |
+| `resample_method`  | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling signals; only allowed for `write`. Defaults to `"linear"`. |
+| `resample_tolerance` | No       | `int`       |                     | Number of time steps tolerated as maximum deviation during resampling validation; only allowed for `write`. Must be ≥ 0. |
 | `vstack_pattern` | No | <nobr>`list[str] \| list[dict]`</nobr> | | List of regular expressions to stack signals into arrays. Using the **dict** version enables `signal_name` and `axes`, a list of regex group numbers used as stacking axes. |
 
 #### Parameter Element (`type="parameter"`)
