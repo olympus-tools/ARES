@@ -306,7 +306,7 @@ This project is licensed under the Apache License 2.0 — see the [LICENSE](http
 
 ### Third-Party Dependencies
 
-This project includes or depends on third-party software components. All dependencies and their respective licenses are documented in the [NOTICE](https://github.com/olympus-tools/ARES/blob/master/NOTICE) file in accordance with Apache License 2.0 requirements.
+This project includes or depends on third-party software components. The licenses of all runtime dependencies are listed in `THIRD_PARTY_LICENSES.txt`, which is part of every release archive.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

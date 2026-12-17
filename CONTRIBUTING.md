@@ -102,11 +102,17 @@ Before you start coding, please create a new issue for your planned work. This h
 2.  **Make your changes.** Ensure your code is well-commented and follows our coding style defined in `.github/instructions/` (e.g., `coding-python.instructions.md` for Python files, `markdown.instructions.md` for Markdown).
 3.  **Format your code** using `make format`. Verify formatting compliance with `make format-check` before committing.
 4.  **Test your changes.** Verify that your code works as expected and doesn't introduce any new bugs.
-5.  **Update dependencies documentation.** If you added or modified dependencies in `pyproject.toml`, regenerate the NOTICE file:
+5.  **Check third-party licenses.** If you added or modified runtime dependencies in `pyproject.toml`, run:
     ```bash
     make thirdpartycheck
     ```
-    This ensures all third-party licenses are properly documented and Apache 2.0 compatible.
+    This checks the runtime dependencies in the locked environment against an
+    allowlist of permissive licenses and fails on GPL, LGPL, AGPL, and SSPL
+    licenses. CI runs the same check on Linux. The policy and the reviewed exceptions are
+    defined in `[tool.pip-licenses]` in `pyproject.toml`; add an exception to
+    `ignore-packages` only after reviewing the license and document the reason
+    there. `make release` creates
+    `THIRD_PARTY_LICENSES.txt` (`make release-licenses`) for the release archive.
 6.  **Sign your commits.** All commits must be signed using GPG or SSH keys to verify authorship. See [GitHub's guide on commit signing](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits) for setup instructions.
 7.  **Write clear and structured commit messages.** We use the [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) specification.
 
@@ -161,6 +167,15 @@ By contributing to ARES, you agree that your contributions will be licensed unde
 All contributions must include appropriate copyright headers as defined in `.github/instructions/`. Your submissions are understood to be under the same [Apache 2.0 License](LICENSE) that covers the project.
 
 For more details, see the [License section in the README](README.md#7-license).
+
+### Third-party license obligations at release
+
+`make thirdpartycheck` only reads package metadata. It does not replace a review of the shipped executables and is not legal advice. Before each release:
+
+- **asammdf (LGPL-3.0-or-later):** Keep it unmodified and keep its license text in `THIRD_PARTY_LICENSES.txt`. Verify that recipients can replace it in the one-file executable and can obtain its [source](https://github.com/danielhrisca/asammdf).
+- **SciPy:** Linux wheels bundle OpenBLAS, LAPACK, libgfortran (GPL-3.0-or-later with GCC runtime exception) and libquadmath (LGPL-2.1-or-later). Windows wheels can differ, and `THIRD_PARTY_LICENSES.txt` is generated from the Linux environment only.
+- **Bundled system libraries:** Inspect the PyInstaller archive of each executable (`pyi-archive_viewer`) for libraries such as `libreadline` (GPL). `make build-executable` already fails if `readline` is included.
+- **Dev-only packages** (e.g. matplotlib, PyInstaller, certifi) are not checked. Verify that none of them end up in an executable.
 
 ---
 

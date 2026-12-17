@@ -1,3 +1,36 @@
+r"""
+________________________________________________________________________
+|                                                                      |
+|               $$$$$$\  $$$$$$$\  $$$$$$$$\  $$$$$$\                  |
+|              $$  __$$\ $$  __$$\ $$  _____|$$  __$$\                 |
+|              $$ /  $$ |$$ |  $$ |$$ |      $$ /  \__|                |
+|              $$$$$$$$ |$$$$$$$  |$$$$$\    \$$$$$$\                  |
+|              $$  __$$ |$$  __$$< $$  __|    \____$$\                 |
+|              $$ |  $$ |$$ |  $$ |$$ |      $$\   $$ |                |
+|              $$ |  $$ |$$ |  $$ |$$$$$$$$\ \$$$$$$  |                |
+|              \__|  \__|\__|  \__|\________| \______/                 |
+|                                                                      |
+|              Automated Rapid Embedded Simulation (c)                 |
+|______________________________________________________________________|
+
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License:
+
+    https://github.com/olympus-tools/ARES/blob/master/LICENSE
+"""
+
 import json
 import runpy
 from pathlib import Path
@@ -151,6 +184,22 @@ def test_download_workflow_artifact_errors_when_upload_is_missing(
         )
 
 
+def test_executable_artifact_rejects_unexpected_files(tmp_path, monkeypatch):
+    """An executable artifact must contain only the executable."""
+
+    def fake_gh(args):
+        download_dir = Path(args[args.index("--dir") + 1])
+        (download_dir / "ares").write_bytes(b"executable")
+        (download_dir / "NOTICE").write_text("stray", encoding="utf-8")
+        return ""
+
+    monkeypatch.setitem(_GLOBALS, "_run_gh", fake_gh)
+    with pytest.raises(ReleaseArtifactError, match="Expected only 'ares'"):
+        _download_workflow_artifact(
+            "owner/repo", 123, "artifact", "ares", tmp_path / "download"
+        )
+
+
 def test_release_download_stores_both_platforms_and_keeps_linux_executable(
     tmp_path, monkeypatch
 ):
@@ -176,6 +225,6 @@ def test_release_download_stores_both_platforms_and_keeps_linux_executable(
         "windows/ares.exe",
         "linux/ares",
     ]
-    assert files[0].read_bytes() == b"ares-windows-executable"
-    assert files[1].read_bytes() == b"ares-linux-executable"
+    assert files[0].read_bytes() == b"ares-windows-executable-py3.14"
+    assert files[1].read_bytes() == b"ares-linux-executable-py3.14"
     assert files[1].stat().st_mode & 0o111

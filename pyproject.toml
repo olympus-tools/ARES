@@ -12,7 +12,7 @@ authors = [
   {name = "Jonas Bleich"},
 ]
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE"]
+license-files = ["LICENSE"]
 requires-python = ">=3.13.7,<3.15"
 keywords = ["embedded", "simulation", "automotive", "sil", "ares"]
 classifiers = [
@@ -67,8 +67,6 @@ dev = [
     "build>=1.6.1",
     "twine>=7.0.0",
     "gitpython>=3.2.1",
-    "pip-licenses>=5.5.5",
-    "pipdeptree>=4.2.15",
     "pyinstaller>=6.22.3",
     "matplotlib>=3.11.2",
     "ares[test]",
@@ -83,6 +81,7 @@ docs = [
 release = [
     "ares[dev]",
     "ares[docs]",
+    "pip-licenses>=5.5.5",
 ]
 
 debug = [
@@ -141,3 +140,14 @@ include = ["ares", "submodules", "test"]
 [tool.uv]
 python-preference = "system"
 python-downloads = "manual"
+
+[tool.pip-licenses]
+# License policy for `make thirdpartycheck`, applied to runtime dependencies.
+from = "mixed"
+partial-match = true
+allow-only = "MIT;BSD;Apache-2.0;ISC;PSF;0BSD;Zlib;CC0-1.0;Unlicense"
+fail-on = "GPL;GNU;AGPL;SSPL"
+# "ares" is this project. The others are reviewed copyleft exceptions, see
+# CONTRIBUTING.md: asammdf is LGPL-3.0-or-later and used unmodified; scipy is
+# BSD-3-Clause but its wheels bundle GPL-with-runtime-exception libraries.
+ignore-packages = ["ares", "asammdf", "scipy"]

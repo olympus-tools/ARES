@@ -1,4 +1,37 @@
-"""Download executable artifacts built from the tagged release commit."""
+r"""
+________________________________________________________________________
+|                                                                      |
+|               $$$$$$\  $$$$$$$\  $$$$$$$$\  $$$$$$\                  |
+|              $$  __$$\ $$  __$$\ $$  _____|$$  __$$\                 |
+|              $$ /  $$ |$$ |  $$ |$$ |      $$ /  \__|                |
+|              $$$$$$$$ |$$$$$$$  |$$$$$\    \$$$$$$\                  |
+|              $$  __$$ |$$  __$$< $$  __|    \____$$\                 |
+|              $$ |  $$ |$$ |  $$ |$$ |      $$\   $$ |                |
+|              $$ |  $$ |$$ |  $$ |$$$$$$$$\ \$$$$$$  |                |
+|              \__|  \__|\__|  \__|\________| \______/                 |
+|                                                                      |
+|              Automated Rapid Embedded Simulation (c)                 |
+|______________________________________________________________________|
+
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License:
+
+    https://github.com/olympus-tools/ARES/blob/master/LICENSE
+"""
+
+# Downloads the executables built by CI for the tagged release commit.
 
 import argparse
 import json
@@ -10,8 +43,13 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 WORKFLOWS = (
-    ("build_win_executable.yml", "ares-windows-executable", "ares.exe", "windows"),
-    ("build_lin_executable.yml", "ares-linux-executable", "ares", "linux"),
+    (
+        "build_win_executable.yml",
+        "ares-windows-executable-py3.14",
+        "ares.exe",
+        "windows",
+    ),
+    ("build_lin_executable.yml", "ares-linux-executable-py3.14", "ares", "linux"),
 )
 
 
@@ -206,16 +244,17 @@ def _download_workflow_artifact(
         ) from error
 
     files = sorted(path for path in download_dir.rglob("*") if path.is_file())
-    if len(files) != 1 or files[0].name != executable_name:
+    if [path.name for path in files] != [executable_name]:
         raise ReleaseArtifactError(
             f"Expected only {executable_name!r} in artifact {artifact_name!r}, "
             f"but found {[path.name for path in files]}."
         )
-    if files[0].stat().st_size == 0:
+    executable = files[0]
+    if any(path.stat().st_size == 0 for path in files):
         raise ReleaseArtifactError(
-            f"Downloaded executable {executable_name!r} from {artifact_name!r} is empty."
+            f"A required file in artifact {artifact_name!r} is empty."
         )
-    return files[0]
+    return executable
 
 
 def download_release_executables(version: str, dist_dir: Path) -> list[Path]:
@@ -251,7 +290,9 @@ def download_release_executables(version: str, dist_dir: Path) -> list[Path]:
 
 def main() -> None:
     """Download the Windows and Linux release executables."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description="Download executable artifacts built from the tagged release commit."
+    )
     parser.add_argument("--version", required=True)
     args = parser.parse_args()
     downloaded_files = download_release_executables(args.version, Path("dist"))

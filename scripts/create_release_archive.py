@@ -39,7 +39,9 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def get_release_files(dist_dir: Path, docs_dir: Path) -> list[tuple[Path, str]]:
+def get_release_files(
+    dist_dir: Path, docs_dir: Path, license_dir: Path = Path(".")
+) -> list[tuple[Path, str]]:
     """Return release files and their paths inside the archive."""
     patterns = ("*.whl", "*.tar.gz")
     artifacts = sorted(
@@ -59,6 +61,17 @@ def get_release_files(dist_dir: Path, docs_dir: Path) -> list[tuple[Path, str]]:
                 "Download the tagged workflow artifacts first."
             )
         release_files.append((executable, str(Path(platform) / executable_name)))
+    windows_notice = dist_dir / "windows" / "NOTICE"
+    if not windows_notice.is_file():
+        raise FileNotFoundError(f"Required Windows NOTICE not found: {windows_notice}")
+    release_files.append((windows_notice, "windows/NOTICE"))
+    for name in ("LICENSE", "NOTICE"):
+        license_file = license_dir / name
+        if not license_file.is_file():
+            raise FileNotFoundError(
+                f"Required release license file not found: {license_file}"
+            )
+        release_files.append((license_file, name))
     release_files.extend(
         (path, str(Path("docs") / path.relative_to(docs_dir)))
         for path in sorted(path for path in docs_dir.rglob("*") if path.is_file())
@@ -66,9 +79,11 @@ def get_release_files(dist_dir: Path, docs_dir: Path) -> list[tuple[Path, str]]:
     return release_files
 
 
-def create_release_archive(dist_dir: Path, docs_dir: Path, version: str) -> Path:
+def create_release_archive(
+    dist_dir: Path, docs_dir: Path, version: str, license_dir: Path = Path(".")
+) -> Path:
     """Create checksums and a ZIP archive for the available release files."""
-    release_files = get_release_files(dist_dir, docs_dir)
+    release_files = get_release_files(dist_dir, docs_dir, license_dir)
     checksum_file = dist_dir / "SHA256SUMS.txt"
     archive_file = dist_dir / f"ares-{version}-release.zip"
 

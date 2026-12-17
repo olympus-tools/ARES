@@ -51,6 +51,7 @@ jobs:
           make -C examples ARES=../dist/ares.exe
 
       - name: Upload Windows executable artifact
+        if: ${{ matrix.python-version == '3.14' }}
         uses: actions/upload-artifact@v4
         with:
           name: ares-windows-executable-py${{ matrix.python-version }}
