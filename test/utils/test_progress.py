@@ -34,9 +34,12 @@ limitations under the License:
 """
 
 import logging
+import sys
+import warnings
 from io import StringIO
 
 import pytest
+from rich.console import Console
 from rich.progress import TimeElapsedColumn
 from rich.text import Text
 
@@ -109,6 +112,38 @@ def test_empty_progress_task_can_finish(monkeypatch: pytest.MonkeyPatch) -> None
     assert progress._renderer.tasks == []
 
 
+@pytest.mark.parametrize(
+    ("total", "completed", "expected"),
+    [
+        (4, 0, "0%"),
+        (4, 1, "25%"),
+        (4, 4, "100%"),
+        (1000, 9, "0%"),
+        (1000, 10, "1%"),
+        (1000, 999, "99%"),
+        (0, 0, "0%"),
+    ],
+)
+def test_percentage_progress_coexists_with_count_progress(
+    monkeypatch: pytest.MonkeyPatch, total: int, completed: int, expected: str
+) -> None:
+    """Percentage and count tasks render their own formats in the shared renderer."""
+    monkeypatch.setattr("sys.stdout", StringIO())
+    output = StringIO()
+    console = Console(file=output, width=160, color_system=None)
+
+    with AresProgress("variants", total=4) as variants:
+        variants.advance()
+        with AresProgress("simulation", total=total, percentage=True) as simulation:
+            simulation.advance(completed)
+            console.print(simulation._renderer.get_renderable())
+
+    lines = output.getvalue().splitlines()
+    assert "1/4" in lines[0]
+    assert expected in lines[1]
+    assert f"{completed}/{total}" not in lines[1]
+
+
 def test_set_description_updates_label_and_escapes_markup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -152,3 +187,34 @@ def test_log_records_use_shared_console_while_progress_is_active(
         )
 
     assert "visible log message" in output.getvalue()
+
+
+def test_stderr_warning_is_printed_above_active_progress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Warnings clear the live bars before printing and restore stderr afterward."""
+
+    class InteractiveOutput(StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    output = InteractiveOutput()
+    monkeypatch.setattr("sys.stdout", output)
+    monkeypatch.setattr("sys.stderr", output)
+    monkeypatch.setenv("TERM", "xterm")
+
+    with AresProgress("Pipeline:", total=2):
+        with AresProgress("Simulation Variants", total=2) as variants:
+            variants._renderer.refresh()
+            sys.stderr.write(
+                warnings.formatwarning(
+                    "simulation warning", RuntimeWarning, "unit.py", 1
+                )
+            )
+            text = output.getvalue()
+            warning_index = text.index("unit.py:1: RuntimeWarning: simulation warning")
+            last_bar = text.rfind("Simulation Variants", 0, warning_index)
+            assert last_bar >= 0
+            assert "\r\x1b[2K" in text[last_bar:warning_index]
+
+    assert sys.stderr is output
