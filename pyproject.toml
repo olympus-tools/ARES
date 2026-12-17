@@ -48,10 +48,9 @@ dependencies = [
     "asammdf>=8.8.33",
     "jsonschema>=4.26.0",
     "pydantic>=2.14.4",
-    "typeguard>=4.4.0",
+    "typeguard>=4.6.0",
     "click>=8.5.1",
     "colorlog>=6.12.0",
-    "dcmi",
     "rich>=15.0.0",
 ]
 [project.scripts]
@@ -89,9 +88,6 @@ debug = [
     "debugpy>=1.8.22",
 ]
 
-[tool.uv.sources]
-dcmi = { path = "submodules/dcmi", editable = true }
-
 [project.urls]
 "Homepage" = "https://github.com/olympus-tools/ARES"
 "Documentation" = "https://github.com/olympus-tools/ARES#readme"
@@ -102,11 +98,16 @@ dcmi = { path = "submodules/dcmi", editable = true }
 "Security Policy" = "https://github.com/olympus-tools/ARES/security/policy"
 "Contributing" = "https://github.com/olympus-tools/ARES/blob/master/CONTRIBUTING.md"
 
+[tool.setuptools]
+package-dir = {dcmi = "submodules/dcmi/dcmi"}
+
 [tool.setuptools.packages.find]
-include = ["ares*"]
+where = [".", "submodules/dcmi"]
+include = ["ares*", "dcmi*"]
 
 [tool.setuptools.package-data]
 ares = ["py.typed"]
+dcmi = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["test"]

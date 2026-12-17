@@ -27,34 +27,60 @@ Before you begin, please read our [Code of Conduct](CODE_OF_CONDUCT.md) to ensur
 
 ### 1.1 Development Setup
 
-To set up your development environment:
+**Prerequisites:**
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/olympus-tools/ARES.git
-   cd ares
-   ```
+- Linux or Windows
+- Python `>=3.13.7,<3.15`
+- [uv](https://docs.astral.sh/uv/) (not required for Option C)
+- `make` (only required for Option A)
+- Git, to clone the repository with its submodules:
 
-2. **Set up a Python virtual environment:**
-   ```bash
-   make setup-venv
-   ```
-   This command creates a virtual environment in `.venv/` and installs all required dependencies from `pyproject.toml`.
+```bash
+git clone --recurse-submodules https://github.com/olympus-tools/ARES.git ares
+cd ares
+```
 
-3. **Activate the virtual environment:**
-   ```bash
-   source .venv/bin/activate  # Linux/macOS
-   # or
-   .venv\Scripts\activate     # Windows
-   ```
+Use a virtual environment to avoid conflicts with system packages. Choose one
+of the following options from the repository root:
 
-4. **Verify the installation:**
-   ```bash
-   python -m ares --version
-   ```
+**Option A: Via Makefile**
 
-5. **VSCode Debugging (optional):**
-   If you use Visual Studio Code, launch configurations for debugging the examples are already set up in `.vscode/launch.json`. You can use these to debug ARES workflows directly from the IDE.
+```bash
+make setup-venv
+```
+
+**Option B: Via uv**
+
+```bash
+uv sync --all-extras
+```
+
+**Option C: Via Python**
+
+```bash
+# Create
+python -m venv .venv
+
+# Activate on Linux/macOS
+source .venv/bin/activate
+
+# Activate in Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+
+# Activate in Windows Command Prompt
+.\.venv\Scripts\activate.bat
+
+# Install ARES with its release dependencies
+python -m pip install -e ".[release]"
+```
+
+Options A and B install all extras (including `debug`). Run ARES with
+`uv run ares ...`. With Option C, activate the environment and run `ares ...`
+directly.
+
+**VSCode Debugging (optional):** If you use Visual Studio Code, launch
+configurations for debugging the examples are already set up in
+`.vscode/launch.json`.
 
 ### 1.2 Running Tests
 
@@ -160,7 +186,7 @@ By contributing to ARES, you agree that your contributions will be licensed unde
 
 All contributions must include appropriate copyright headers as defined in `.github/instructions/`. Your submissions are understood to be under the same [Apache 2.0 License](LICENSE) that covers the project.
 
-For more details, see the [License section in the README](README.md#7-license).
+For more details, see the [License section in the README](README.md#8-license).
 
 ---
 

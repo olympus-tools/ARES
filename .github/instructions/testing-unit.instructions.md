@@ -9,8 +9,7 @@ applyTo: 'test/**/*.py'
 
 Tests are executed with `pytest` via `uv` inside the project virtual
 environment. Create or sync the environment first with `make setup-venv`
-(runs `uv sync --all-extras`, managed through `[tool.uv.sources]` in
-`pyproject.toml`):
+(runs `uv sync --all-extras` based on `pyproject.toml` and `uv.lock`):
 
 - Run all unit tests: `make test-requirements` (equivalent to `uv run pytest`).
 - Run a single test module: `uv run pytest test/utils/test_logger.py`.
