@@ -13,10 +13,8 @@ ________________________________________________________________________
 |              Automated Rapid Embedded Simulation (c)                 |
 |______________________________________________________________________|
 
-Copyright 2025 olympus-tools contributors. Dependencies and licenses
-are listed in the NOTICE file:
-
-    https://github.com/olympus-tools/ARES/blob/master/NOTICE
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -61,17 +59,15 @@ def get_release_files(
                 "Download the tagged workflow artifacts first."
             )
         release_files.append((executable, str(Path(platform) / executable_name)))
-    windows_notice = dist_dir / "windows" / "NOTICE"
-    if not windows_notice.is_file():
-        raise FileNotFoundError(f"Required Windows NOTICE not found: {windows_notice}")
-    release_files.append((windows_notice, "windows/NOTICE"))
-    for name in ("LICENSE", "NOTICE"):
-        license_file = license_dir / name
+    for license_file in (
+        license_dir / "LICENSE",
+        dist_dir / "THIRD_PARTY_LICENSES.txt",
+    ):
         if not license_file.is_file():
             raise FileNotFoundError(
                 f"Required release license file not found: {license_file}"
             )
-        release_files.append((license_file, name))
+        release_files.append((license_file, license_file.name))
     release_files.extend(
         (path, str(Path("docs") / path.relative_to(docs_dir)))
         for path in sorted(path for path in docs_dir.rglob("*") if path.is_file())
