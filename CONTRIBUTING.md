@@ -27,34 +27,12 @@ Before you begin, please read our [Code of Conduct](CODE_OF_CONDUCT.md) to ensur
 
 ### 1.1 Development Setup
 
-To set up your development environment:
+For installation and setup instructions, see the
+[Installation](README.md#1-installation) section in the README.
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/olympus-tools/ARES.git
-   cd ares
-   ```
-
-2. **Set up a Python virtual environment:**
-   ```bash
-   make setup-venv
-   ```
-   This command creates a virtual environment in `.venv/` and installs all required dependencies from `pyproject.toml`.
-
-3. **Activate the virtual environment:**
-   ```bash
-   source .venv/bin/activate  # Linux/macOS
-   # or
-   .venv\Scripts\activate     # Windows
-   ```
-
-4. **Verify the installation:**
-   ```bash
-   python -m ares --version
-   ```
-
-5. **VSCode Debugging (optional):**
-   If you use Visual Studio Code, launch configurations for debugging the examples are already set up in `.vscode/launch.json`. You can use these to debug ARES workflows directly from the IDE.
+**VSCode Debugging (optional):** If you use Visual Studio Code, launch
+configurations for debugging the examples are already set up in
+`.vscode/launch.json`.
 
 ### 1.2 Running Tests
 
@@ -160,7 +138,7 @@ By contributing to ARES, you agree that your contributions will be licensed unde
 
 All contributions must include appropriate copyright headers as defined in `.github/instructions/`. Your submissions are understood to be under the same [Apache 2.0 License](LICENSE) that covers the project.
 
-For more details, see the [License section in the README](README.md#7-license).
+For more details, see the [License section in the README](README.md#9-license).
 
 ---
 
