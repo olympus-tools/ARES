@@ -34,6 +34,7 @@ limitations under the License:
 """
 
 import ctypes
+import hashlib
 import os
 import shutil
 import subprocess
@@ -170,12 +171,19 @@ class SimulationRunner:
     def _source_path() -> Path:
         return Path(__file__).with_name("sim_interface.c")
 
+    @staticmethod
+    def _header_path() -> Path:
+        return Path(__file__).with_name("sim_interface.h")
+
     @classmethod
-    def _cached_library_path(cls, sharedlibpath: Path) -> Path:
-        digest = bin_based_hash(sharedlibpath)[
+    def _cached_library_path(cls) -> Path:
+        digest = hashlib.sha256()
+        for path in (cls._source_path(), cls._header_path()):
+            digest.update(bin_based_hash(path).encode("ascii"))
+        digest_hex = digest.hexdigest()[
             :16
         ]  # magic numer: 16 to keep filename somewhat short
-        return cls._cache_dir() / f"sim_interface-{digest}{cls._library_suffix()}"
+        return cls._cache_dir() / f"sim_interface-{digest_hex}{cls._library_suffix()}"
 
     @staticmethod
     @safely_run(
@@ -187,12 +195,11 @@ class SimulationRunner:
         return ctypes.CDLL(str(path))
 
     @classmethod
-    def _compile(cls, out_path: Path, source: Path) -> bool:
+    def _compile(cls, out_path: Path) -> bool:
         """Compiles 'sim_interface.c' into 'out_path'.
 
         Args:
             out_path (Path): Destination path for the compiled shared library.
-            source (Path): Path to the C source file.
 
         Returns:
             bool: 'True' when compilation succeeded, 'False' otherwise.
@@ -214,10 +221,10 @@ class SimulationRunner:
         else:  # linux
             flags = ["-shared", "-fPIC", "-O2"]
 
-        out_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = out_path.with_name(f"{out_path.name}.tmp{os.getpid()}")
-        command = [compiler, *flags, "-o", str(tmp_path), str(source)]
+        command = [compiler, *flags, "-o", str(tmp_path), str(cls._source_path())]
         try:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
             subprocess.run(
                 command,
                 capture_output=True,
@@ -225,14 +232,21 @@ class SimulationRunner:
                 check=True,
                 timeout=60,
             )
-        except (subprocess.CalledProcessError, OSError) as e:
+            tmp_path.replace(out_path)
+        except (subprocess.SubprocessError, OSError) as e:
             details = ""
             if isinstance(e, subprocess.CalledProcessError) and e.stderr:
                 details = f" Compiler output: {e.stderr.strip()}"
             logger.warning("Compiling the simulation runner failed: %s%s", e, details)
-            tmp_path.unlink(missing_ok=True)
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                logger.debug(
+                    "Cleaning up temporary runner file '%s' failed: %s",
+                    tmp_path,
+                    cleanup_error,
+                )
             return False
-        tmp_path.replace(out_path)
         return True
 
     @classmethod
@@ -265,33 +279,56 @@ class SimulationRunner:
             logger.debug("ARES_SIM_RUNNER=python: using the Python loop.")
             return None
 
-        source = cls._source_path()
-        if not source.exists():
+        missing_paths = [
+            path
+            for path in (cls._source_path(), cls._header_path())
+            if not path.exists()
+        ]
+        if missing_paths:
+            missing = ", ".join(f"'{path}'" for path in missing_paths)
             if force_crunner:
                 raise RuntimeError(
                     f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
-                    f"but '{source}' is missing."
+                    f"but {missing} is missing."
                 )
-            logger.debug("sim_interface.c not found: using the Python loop.")
-            return None
-
-        cached = cls._cached_library_path(source)
-        library = cls._load(cached)
-        if library is None and cls._compile(cached, source):
-            library = cls._load(cached)
-        if library is None:
-            if force_crunner:
-                raise RuntimeError(
-                    f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
-                    f"but it could not be built from '{source}'."
-                )
-            logger.warning(
-                "C simulation runner unavailable; falling back to the Python loop."
+            logger.debug(
+                "sim_interface source files not found (%s): using the Python loop.",
+                missing,
             )
             return None
 
+        cached: Path | None = None
+        runner: SimulationRunner | None = None
+        error: Exception | None = None
+        try:
+            cached = cls._cached_library_path()
+            library = cls._load(cached)
+            if library is None and cls._compile(cached):
+                library = cls._load(cached)
+            if library is not None:
+                runner = cls(library)
+        except (OSError, subprocess.SubprocessError, AttributeError) as e:
+            error = e
+
+        if runner is None:
+            if force_crunner:
+                raise RuntimeError(
+                    f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
+                    f"but it could not be built from '{cls._source_path()}'."
+                ) from error
+            if error is not None:
+                logger.warning(
+                    "C simulation runner unavailable (%s); falling back to the Python loop.",
+                    error,
+                )
+            else:
+                logger.warning(
+                    "C simulation runner unavailable; falling back to the Python loop."
+                )
+            return None
+
         logger.info("C simulation runner loaded from '%s'.", cached)
-        return cls(library)
+        return runner
 
     def run(
         self,
@@ -325,7 +362,7 @@ class SimulationRunner:
             sim_steps,
             ctypes.byref(inputs.signal_list) if inputs is not None else None,
             ctypes.byref(outputs.signal_list) if outputs is not None else None,
-            progress_cb,
+            progress_cb if progress_cb is not None else PROGRESS_CB(),
         )
 
     @staticmethod

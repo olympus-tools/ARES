@@ -31,9 +31,11 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import copy
 import ctypes
 import json
 import time
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import chain
@@ -565,7 +567,10 @@ class SimUnit:
                 continue
             if dd_element_value.type not in ["in", "inout"]:
                 continue
-            value = np.ascontiguousarray(mapped_data_dict[dd_element_name].value)
+            expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
+            value = np.ascontiguousarray(
+                mapped_data_dict[dd_element_name].value, dtype=expected_dtype
+            )
             input_bindings.append(
                 self._build_binding(
                     dd_element_name=dd_element_name,
@@ -654,12 +659,13 @@ class SimUnit:
         if not value.flags["C_CONTIGUOUS"]:
             raise ValueError(f"Signal '{dd_element_name}' buffer must be C-contiguous.")
 
-        expected_itemsize = ctypes.sizeof(self.DATATYPES[dd_element_value.datatype][0])
-        if value.dtype.itemsize != expected_itemsize:
+        expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
+        if value.dtype != expected_dtype:
             raise TypeError(
                 f"Signal '{dd_element_name}' has dtype {value.dtype} (itemsize "
                 f"{value.dtype.itemsize}); data dictionary expects "
-                f"'{dd_element_value.datatype}' (itemsize {expected_itemsize})."
+                f"'{dd_element_value.datatype}' ({expected_dtype}, itemsize "
+                f"{expected_dtype.itemsize})."
             )
 
         element_count = 1
@@ -969,7 +975,9 @@ class SimUnit:
         """Cast all values in the input dictionary to the numpy dtypes defined in the Data Dictionary.
 
         Ensures all AresSignal and AresParameter values are in the correct numeric format
-        before being written to the simulation interface.
+        before being written to the simulation interface. Signals/parameters shared by
+        several DD elements are cast on copies so each entry keeps its own dtype without
+        mutating the shared source; uniquely mapped entries are cast in place.
 
         Args:
             sim_input (dict[str, AresBaseType]): Dictionary of AresSignal or AresParameter
@@ -978,15 +986,26 @@ class SimUnit:
                 section (signals or parameters) providing the expected dtypes.
 
         Returns:
-            dict[str, AresBaseType]: The input dictionary with ``dtype_cast`` applied to
-                each matching entry.
+            dict[str, AresBaseType]: The input dictionary with each matching entry cast to
+                its DD dtype.
         """
+        aliased_ids = Counter(
+            id(sim_input[dd_element_name])
+            for dd_element_name in dd_element_dict
+            if dd_element_name in sim_input
+        )
         for dd_element_name, dd_element_value in dd_element_dict.items():
             try:
-                if dd_element_name in sim_input:
-                    sim_input[dd_element_name].dtype_cast(
-                        self.DATATYPES[dd_element_value.datatype][1]
-                    )
+                if dd_element_name not in sim_input:
+                    continue
+                source_element = sim_input[dd_element_name]
+                target_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                if aliased_ids[id(source_element)] > 1:
+                    typed_element = copy.copy(source_element)
+                    typed_element.dtype_cast(target_dtype)
+                    sim_input[dd_element_name] = typed_element
+                else:
+                    source_element.dtype_cast(target_dtype)
             except (KeyError, TypeError, ValueError) as e:
                 raise ValueError(
                     f"Typecast of DD element '{dd_element_name}' to '{dd_element_value.datatype}' failed: {e}"

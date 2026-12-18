@@ -46,6 +46,7 @@ import pytest
 
 from ares.interface.data.ares_signal import AresSignal
 from ares.plugins.sim_interface import (
+    GFUNCTYPE,
     SignalBinding,
     SignalListBuffer,
     SimulationRunner,
@@ -57,19 +58,23 @@ C_SIM_UNIT = r"""
 
 float g_in1 = 0.0f;
 float g_in2 = 4.0f;
+float g_alias_in = 0.0f;
 int32_t g_scalar_in = 0;
 uint32_t g_arr_in[3] = {0, 0, 0};
 double g_out1 = 0.0;
+float g_alias_out = 0.0f;
 uint32_t g_arr_out[3] = {0, 0, 0};
 int32_t g_inout = 0;
 
 void ares_simunit_init_1(void) {
   g_out1 = 0.0;
+  g_alias_out = 0.0f;
   g_inout = 0;
 }
 
 void ares_simunit_cyclical_1(void) {
   g_out1 += (double)g_in1 * (double)g_in2 + (double)g_scalar_in;
+  g_alias_out = g_alias_in;
   for (int i = 0; i < 3; i++) {
     g_arr_out[i] = g_arr_in[i] + 1u;
   }
@@ -90,6 +95,12 @@ DD = {
             "size": [],
             "mapping_alternatives": [4.0],
         },
+        "g_alias_in": {
+            "type": "in",
+            "datatype": "float",
+            "size": [],
+            "mapping_alternatives": ["g_scalar_in"],
+        },
         "g_scalar_in": {"type": "in", "datatype": "int32", "size": []},
         "g_arr_in": {
             "type": "in",
@@ -98,6 +109,7 @@ DD = {
             "mapping_alternatives": [[7, 8, 9]],
         },
         "g_out1": {"type": "out", "datatype": "double", "size": []},
+        "g_alias_out": {"type": "out", "datatype": "float", "size": []},
         "g_arr_out": {"type": "out", "datatype": "uint32", "size": [3]},
         "g_inout": {"type": "inout", "datatype": "int32", "size": []},
     },
@@ -198,7 +210,13 @@ def test_map_sim_input_marks_static_signals(monkeypatch, tmp_path, built_sim_uni
         data_dict=data_dict, time_steps=n_steps, timestamps=timestamps
     )
 
-    assert set(mapped.signals) == {"g_in1", "g_in2", "g_scalar_in", "g_arr_in"}
+    assert set(mapped.signals) == {
+        "g_in1",
+        "g_in2",
+        "g_alias_in",
+        "g_scalar_in",
+        "g_arr_in",
+    }
     assert mapped.static_labels == {"g_in2", "g_arr_in"}
 
 
@@ -240,7 +258,52 @@ def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_si
     sim_unit.run(data=_inputs(n_steps=7), parameters=[])
 
     write_once = [binding.write_once for binding in captured["inputs"]._bindings]
-    assert write_once == [False, True, False, True]
+    assert write_once == [False, True, False, False, True]
+
+
+def test_c_runner_casts_aliased_input_to_each_dd_dtype(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """One source signal mapped to two DD entries uses each entry's own dtype."""
+    results = _run(monkeypatch, tmp_path, built_sim_unit, force="crunner", n_steps=11)
+    expected = (np.arange(11, dtype=np.int32) % 3).astype(np.float32)
+    np.testing.assert_array_equal(results["g_alias_out"], expected)
+
+
+def test_input_typecast_does_not_mutate_aliased_source(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Casting aliased DD entries must not overwrite the shared source signal."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    timestamps = np.arange(3, dtype=np.float32)
+    source = AresSignal(
+        label="source",
+        value=np.array([1.5, 2.5, 3.5], dtype=np.float32),
+        timestamps=timestamps,
+    )
+    sim_input = {"g_in1": source, "g_scalar_in": source}
+
+    result = sim_unit._input_typecast(
+        sim_input=sim_input,
+        dd_element_dict={
+            "g_in1": sim_unit._dd.signals["g_in1"],
+            "g_scalar_in": sim_unit._dd.signals["g_scalar_in"],
+        },
+    )
+
+    np.testing.assert_array_equal(
+        result["g_in1"].value, np.array([1.5, 2.5, 3.5], dtype=np.float32)
+    )
+    np.testing.assert_array_equal(
+        result["g_scalar_in"].value, np.array([1, 2, 3], dtype=np.int32)
+    )
+    assert result["g_in1"].value.dtype == np.float32
+    assert result["g_scalar_in"].value.dtype == np.int32
+    np.testing.assert_array_equal(
+        source.value, np.array([1.5, 2.5, 3.5], dtype=np.float32)
+    )
+    assert result["g_in1"] is not source
+    assert result["g_scalar_in"] is not source
 
 
 def test_build_binding_rejects_mismatched_trailing_shape(
@@ -260,6 +323,16 @@ def test_build_binding_rejects_wrong_dtype_itemsize(
     value = np.zeros((5,), dtype=np.float64)
 
     with pytest.raises(TypeError, match="itemsize"):
+        sim_unit._build_binding("g_in1", sim_unit._dd.signals["g_in1"], value, 5)
+
+
+def test_build_binding_rejects_wrong_same_width_dtype(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    value = np.zeros((5,), dtype=np.int32)
+
+    with pytest.raises(TypeError, match="float32"):
         sim_unit._build_binding("g_in1", sim_unit._dd.signals["g_in1"], value, 5)
 
 
@@ -297,6 +370,112 @@ def test_invalid_runner_override_is_rejected(monkeypatch):
         SimulationRunner.load()
 
 
+def test_cached_library_path_depends_on_source_and_header(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    source = tmp_path / "sim_interface.c"
+    header = tmp_path / "sim_interface.h"
+    source.write_text("/* source */")
+    header.write_text("/* header v1 */")
+    monkeypatch.setattr(SimulationRunner, "_source_path", staticmethod(lambda: source))
+    monkeypatch.setattr(SimulationRunner, "_header_path", staticmethod(lambda: header))
+
+    path_v1 = SimulationRunner._cached_library_path()
+    header.write_text("/* header v2 */")
+    path_v2 = SimulationRunner._cached_library_path()
+    source.write_text("/* changed source */")
+    path_v3 = SimulationRunner._cached_library_path()
+
+    assert path_v1 != path_v2
+    assert path_v2 != path_v3
+
+
+def test_missing_interface_header_falls_back_or_raises(monkeypatch, tmp_path):
+    source = tmp_path / "sim_interface.c"
+    header = tmp_path / "sim_interface.h"
+    source.write_text("")
+    monkeypatch.setattr(SimulationRunner, "_source_path", staticmethod(lambda: source))
+    monkeypatch.setattr(SimulationRunner, "_header_path", staticmethod(lambda: header))
+
+    monkeypatch.setenv("ARES_SIM_RUNNER", "auto")
+    assert SimulationRunner.load() is None
+
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+        SimulationRunner.load()
+
+
+def test_compile_handles_timeout(monkeypatch, tmp_path):
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: "cc"))
+
+    def raise_timeout(*args, **kwargs):
+        raise subprocess.TimeoutExpired(cmd="cc", timeout=60)
+
+    monkeypatch.setattr(subprocess, "run", raise_timeout)
+    out_path = tmp_path / "cache" / "runner.so"
+
+    assert SimulationRunner._compile(out_path) is False
+    assert not out_path.exists()
+    assert not list(out_path.parent.glob("*"))
+
+
+def test_compile_handles_cache_directory_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: "cc"))
+    cache_path = tmp_path / "cache"
+    cache_path.write_text("not a directory")
+
+    assert SimulationRunner._compile(cache_path / "runner.so") is False
+
+
+def test_auto_falls_back_on_cache_path_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "auto")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+
+    def raise_oserror(cls):
+        raise OSError("cache unavailable")
+
+    monkeypatch.setattr(
+        SimulationRunner, "_cached_library_path", classmethod(raise_oserror)
+    )
+    assert SimulationRunner.load() is None
+
+
+def test_forced_runner_raises_on_cache_path_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+
+    def raise_oserror(cls):
+        raise OSError("cache unavailable")
+
+    monkeypatch.setattr(
+        SimulationRunner, "_cached_library_path", classmethod(raise_oserror)
+    )
+    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+        SimulationRunner.load()
+
+
+def test_runner_accepts_missing_progress_callback(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    runner = SimulationRunner.load()
+    assert runner is not None
+    invoked: list[bool] = []
+    callback = GFUNCTYPE(lambda: invoked.append(True))
+    functions = (GFUNCTYPE * 1)(callback)
+
+    status = runner.run(
+        functions=functions,
+        num_functions=1,
+        sim_steps=1,
+        inputs=SignalListBuffer([]),
+        outputs=SignalListBuffer([]),
+    )
+
+    assert status == 0
+    assert invoked == [True]
+
+
 def test_missing_compiler_falls_back_to_python_runner(
     monkeypatch, tmp_path, built_sim_unit
 ):
@@ -309,7 +488,12 @@ def test_missing_compiler_falls_back_to_python_runner(
     )
     assert sim_unit._sim_runner is None
     results = sim_unit.run(data=_inputs(n_steps=11), parameters=[])
-    assert {signal.label for signal in results} == {"g_out1", "g_arr_out", "g_inout"}
+    assert {signal.label for signal in results} == {
+        "g_out1",
+        "g_alias_out",
+        "g_arr_out",
+        "g_inout",
+    }
 
 
 def test_forced_runner_without_compiler_raises(monkeypatch, tmp_path, built_sim_unit):
