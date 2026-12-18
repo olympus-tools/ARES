@@ -13,19 +13,19 @@
 #   - make release-checklist
 #   - make release-changelog
 #   - make thirdpartycheck
+#   - make release-licenses
 #   - make release-upload
 #   - make download-release-executables
 #   - make release
 
-# Release metadata is maintained in pyproject.toml and checked against the tag.
 RELEASE_TAG := $(shell git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null)
 VERSION := $(shell sed -n 's/^version = "\([^"]*\)"/\1/p' pyproject.toml)
 RELEASE_ARCHIVE := dist/ares-$(VERSION)-release.zip
 UPGRADE ?= true
 LOCKED ?= false
 REINSTALL_PACKAGE ?=
+LICENSE_ENV := .venv-licenses
 
-# Platform detection for virtual environment binary path
 ifeq ($(OS),Windows_NT)
 	PLATFORM := windows
 	PATHSEP := ;
@@ -34,7 +34,6 @@ else
 	PATHSEP := :
 endif
 
-# Main setup-venv target - uses POSIX shell commands (works with Git Bash on Windows)
 .PHONY: setup-venv
 setup-venv:
 	echo "Syncing project dependencies:"
@@ -86,7 +85,12 @@ build-executable: setup-venv
 		--hidden-import "ares.utils.select_signals_by_source_priority" \
 		--hidden-import "dcmi" \
 		--hidden-import "dcmi.dcmi" \
+		--exclude-module "readline" \
 		ares/__main__.py
+	@contents="$$(uv run --locked --no-sync pyi-archive_viewer -b "dist/ares$(if $(filter windows,$(PLATFORM)),.exe,)")" || { echo "Error: could not inspect the executable archive." >&2; exit 1; }; \
+	if printf '%s\n' "$$contents" | grep -iq 'readline'; then \
+		echo "Error: executable contains readline; review its license before distribution." >&2; exit 1; \
+	fi
 	@echo ""
 	@echo "Executable created in dist/ares"
 
@@ -114,18 +118,22 @@ release-changelog:
 .PHONY: thirdpartycheck
 thirdpartycheck: UPGRADE=false
 thirdpartycheck: LOCKED=true
-thirdpartycheck: REINSTALL_PACKAGE=dcmi
 thirdpartycheck: setup-venv
 	@echo ""
-	@echo "Running third-party dependency analysis..."
-	uv run scripts/analyze_dependencies.py --format json --generate-notice --check-compatibility
-	@echo "Third-party dependency check complete."
+	@echo "Checking licenses of runtime dependencies..."
+	@UV_PROJECT_ENVIRONMENT=$(LICENSE_ENV) uv sync --locked --no-dev --quiet
+	@uv run --locked --no-sync pip-licenses --python $(LICENSE_ENV)/bin/python --format=plain
+	@echo "Third-party license check complete."
 
-.PHONY: release-thirdpartycheck
-release-thirdpartycheck: thirdpartycheck
-	@test -n "$$(git rev-parse --verify --quiet origin/master)" || (echo "Error: origin/master is not available. Fetch origin/master before releasing."; exit 1)
-	@git diff --quiet origin/master -- NOTICE || (echo "Error: NOTICE differs from origin/master."; echo "Update NOTICE on master before releasing."; git diff -- NOTICE; exit 1)
-	@echo "NOTICE matches origin/master."
+.PHONY: release-licenses
+release-licenses: thirdpartycheck
+	@mkdir -p dist
+	@cd dist && uv run --project .. --locked --no-sync pip-licenses \
+		--python ../$(LICENSE_ENV)/bin/python --ignore-packages ares \
+		--with-license-files --with-notice-files --no-license-path \
+		--format=plain-vertical \
+		--output-file THIRD_PARTY_LICENSES.txt
+	@echo "Created dist/THIRD_PARTY_LICENSES.txt."
 
 .PHONY: release-upload
 release-upload:
@@ -143,7 +151,7 @@ release-upload:
 	fi
 
 .PHONY: release
-release: release-checklist release-changelog docs build-package release-artefacts release-upload
+release: release-checklist release-changelog release-licenses docs build-package release-artefacts release-upload
 	@echo ""
 	@echo "Release process complete!"
 

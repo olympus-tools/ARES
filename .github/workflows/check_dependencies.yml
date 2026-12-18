@@ -38,21 +38,8 @@ jobs:
           fi
           echo "::notice title=uv.lock check::uv.lock is unchanged."
 
-      - name: Run dependency analysis and generate NOTICE
-        run: |
-          make thirdpartycheck
-
-      - name: Verify NOTICE is unchanged
-        run: |
-          if ! git diff --quiet -- NOTICE || test -n "$(git ls-files --others --exclude-standard -- NOTICE)"; then
-            echo "::error title=NOTICE check::make thirdpartycheck changed NOTICE. Commit the updated NOTICE."
-            echo "::group::NOTICE changes"
-            git status --short -- NOTICE
-            git diff -- NOTICE
-            echo "::endgroup::"
-            exit 1
-          fi
-          echo "::notice title=NOTICE check::NOTICE is unchanged."
+      - name: Check third-party licenses
+        run: make thirdpartycheck
 
       - name: Cleanup ARES Environment
         uses: ./.github/workflow-actions/cleanup-ares

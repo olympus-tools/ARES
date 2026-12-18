@@ -50,10 +50,8 @@ ________________________________________________________________________
 |              Automated Rapid Embedded Simulation (c)                 |
 |______________________________________________________________________|
 
-Copyright 2025 olympus-tools contributors. Dependencies and licenses
-are listed in the NOTICE file:
-
-    https://github.com/olympus-tools/ARES/blob/master/NOTICE
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -168,7 +166,7 @@ def test_circle_calculator():
 
 ## dict.get() for default values
 
-When retrieving keys from dictionaries use `dict.get(key, default)` to specify default values when keys don't exist. 
+When retrieving keys from dictionaries use `dict.get(key, default)` to specify default values when keys don't exist.
 More efficient and readable than `try/except` or `if key in dict`.
 
 ### References
@@ -180,7 +178,7 @@ Instead of building lists with for loops, use list comprehensions for more conci
 Comprehensions are optimized at the C level and avoid repeated append method calls.
 
 ## Sets for sorting, uniqueness
-The `in` operator on lists performs O(n) linear search, while sets use O(1) hash-based lookup. 
+The `in` operator on lists performs O(n) linear search, while sets use O(1) hash-based lookup.
 For memberships checks or for obtaining unique lists/sets, converting to a set provides significant speedup even accounting for conversion cost.
 
 ### References
@@ -192,9 +190,9 @@ For memberships checks or for obtaining unique lists/sets, converting to a set p
 
 ## Numba for performance optimization
 
-When writing Python code that involves heavy mathematical computation, numerical arrays (NumPy), 
-or performance-critical loops, automatically consider using Numba (@jit or @njit decorators) to accelerate execution. 
-Ensure that functions targeted for JIT compilation are written in a Numba-compatible subset of Python 
+When writing Python code that involves heavy mathematical computation, numerical arrays (NumPy),
+or performance-critical loops, automatically consider using Numba (@jit or @njit decorators) to accelerate execution.
+Ensure that functions targeted for JIT compilation are written in a Numba-compatible subset of Python
 (e.g., avoiding unsupported library calls and relying on primitive types or NumPy arrays).
 
 ```python

@@ -13,10 +13,8 @@ ________________________________________________________________________
 |              Automated Rapid Embedded Simulation (c)                 |
 |______________________________________________________________________|
 
-Copyright 2025 olympus-tools contributors. Dependencies and licenses
-are listed in the NOTICE file:
-
-    https://github.com/olympus-tools/ARES/blob/master/NOTICE
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -498,7 +496,6 @@ class TestAresDataInterfaceWfElementHandler:
             mode="read",
             file_path=[test_file],
             label_filter=None,
-            stepsize=None,
             vstack_pattern=None,
         )
         AresDataInterface.wf_element_handler(wf_element)

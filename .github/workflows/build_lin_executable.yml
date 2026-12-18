@@ -49,6 +49,7 @@ jobs:
           make -C examples ARES=../dist/ares
 
       - name: Upload Linux executable artifact
+        if: ${{ matrix.python-version == '3.14' }}
         uses: actions/upload-artifact@v4
         with:
           name: ares-linux-executable-py${{ matrix.python-version }}

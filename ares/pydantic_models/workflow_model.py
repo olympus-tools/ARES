@@ -13,10 +13,8 @@ ________________________________________________________________________
 |              Automated Rapid Embedded Simulation (c)                 |
 |______________________________________________________________________|
 
-Copyright 2025 olympus-tools contributors. Dependencies and licenses
-are listed in the NOTICE file:
-
-    https://github.com/olympus-tools/ARES/blob/master/NOTICE
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -338,6 +336,11 @@ class DataElement(BaseElement):
             DataElement: The validated model instance.
         """
         if self.mode == "read":
+            for field in ("stepsize", "resample_method", "resample_tolerance"):
+                if field in self.model_fields_set:
+                    raise ValueError(
+                        f"Field '{field}' is only allowed for mode='write'."
+                    )
             if not self.file_path:
                 raise ValueError("Field 'file_path' is required for mode='read'.")
             else:
