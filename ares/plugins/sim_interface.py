@@ -126,7 +126,7 @@ class SignalListBuffer:
         bindings (list[SignalBinding]): Python-side signal mappings to pack.
     """
 
-    def __init__(self, bindings: list[SignalBinding]) -> None:
+    def __init__(self, bindings: list[SignalBinding]):
         self._bindings = bindings
         self._mappings = (CSignalMapping * len(bindings))()
         for slot, binding in zip(self._mappings, bindings):

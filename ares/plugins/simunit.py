@@ -113,13 +113,13 @@ class _StepProgress:
         self._time_real_start = time.perf_counter()
         self._time_sim_start = float(timestamps[0])
 
-    def advance(self) -> None:
+    def advance(self):
         """Advances the progress bar by one step and reports 10% boundaries."""
         self._completed += 1
         self._progress.advance(1)
         self._report(self._completed - 1)
 
-    def advance_to(self, step_idx: int) -> None:
+    def advance_to(self, step_idx: int):
         """Advances the progress bar up to 'step_idx'.
 
         Args:
@@ -131,7 +131,7 @@ class _StepProgress:
         self._progress.advance(steps)
         self._report(step_idx)
 
-    def finish(self, time_steps: int) -> None:
+    def finish(self, time_steps: int):
         """Completes the progress bar when the native runner skipped callbacks.
 
         Args:
@@ -141,7 +141,7 @@ class _StepProgress:
         if remaining > 0:
             self._progress.advance(remaining)
 
-    def _report(self, step_idx: int) -> None:
+    def _report(self, step_idx: int):
         """Logs a 10% boundary message when the step index reaches one.
          Necessary to report progress back from processes outside of ares (e.g. c-simulation).
 
@@ -336,7 +336,7 @@ class SimUnit:
         instance_el=["file_path", "dd_path"],
     )
     @typechecked
-    def _setup_sim_function(self) -> None:
+    def _setup_sim_function(self):
         """Configures initialization and cyclical simulation functions from the shared library.
 
         Reads the execution_order from the Data Dictionary and sets up function lists for
@@ -520,7 +520,7 @@ class SimUnit:
         time_steps: int,
         progress: _StepProgress,
         static_labels: set[str],
-    ) -> None:
+    ):
         """Steps the simulation in Python, copying one time step at a time.
 
         Static inputs are written once before the loop;
@@ -556,7 +556,7 @@ class SimUnit:
         time_steps: int,
         progress: _StepProgress,
         static_labels: set[str],
-    ) -> None:
+    ):
         """Steps the whole time series in one native call via the simulation runner.
 
         Static inputs are written once before the loop;
@@ -604,7 +604,7 @@ class SimUnit:
                 ctypes.cast(sim_function, ctypes.c_void_p).value
             )
 
-        def callback(step_idx: int) -> None:
+        def callback(step_idx: int):
             progress.advance_to(step_idx)
 
         status = self._sim_runner.run(
@@ -896,7 +896,7 @@ class SimUnit:
         dd_element_name: str,
         input_value: np.ndarray | np.generic,
         size: list[int],
-    ) -> None:
+    ):
         """Core method to write a single value to the DLL interface.
 
         Handles scalars and arrays with any number of dimensions by writing the
@@ -919,7 +919,7 @@ class SimUnit:
         dd_scope: Mapping[str, SignalElement | ParameterModel],
         time_step_idx: int | None = None,
         labels: set[str] | None = None,
-    ) -> None:
+    ):
         """Writes base elements (parameters or signals) to the DLL interface.
 
         This method handles both parameters (no time dimension) and signals (with time
@@ -1094,7 +1094,7 @@ class SimUnit:
         self,
         interface_dict: Mapping[str, AresSignal | AresParameter],
         direction: Literal["Input", "Output"],
-    ) -> None:
+    ):
         """Checks all values in the interface dictionary for NaN or Inf and logs warnings.
 
         Iterates over each entry in the interface dictionary. For floating-point
