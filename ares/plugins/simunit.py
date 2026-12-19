@@ -640,10 +640,6 @@ class SimUnit:
 
         Returns:
             SignalBinding: Validated binding ready for the C runner.
-
-        Raises:
-            ValueError: If the shape, time length or contiguity is wrong.
-            TypeError: If the buffer dtype does not match the DD datatype.
         """
         expected_shape = tuple(dd_element_value.size)
         if value.ndim < 1 or value.shape[0] != time_steps:

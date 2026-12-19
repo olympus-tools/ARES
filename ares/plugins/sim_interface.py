@@ -258,10 +258,6 @@ class SimulationRunner:
             - 'crunner': the C simulation runner is required; failure is an error
             - 'auto': try the C runner, fall back to Python
 
-        Raises:
-            ValueError: If 'ARES_SIM_RUNNER' holds an unknown value.
-            RuntimeError: If 'crunner' was forced but the runner is unavailable.
-
         Returns:
             A ready-to-use :class:`SimulationRunner`, or ``None`` when the
             Python stepping loop should be used instead.
