@@ -155,7 +155,7 @@ def _run(
     monkeypatch, tmp_path: Path, lib_path: Path, force: str, n_steps: int = 11
 ) -> dict[str, np.ndarray]:
     monkeypatch.setenv("ARES_SIM_RUNNER", force)
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     sim_unit = SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
     if force != "python" and sim_unit._sim_runner is None:
         pytest.fail(
@@ -169,7 +169,7 @@ def _make_sim_unit(
     monkeypatch, tmp_path: Path, lib_path: Path, force: str = "python"
 ) -> SimUnit:
     monkeypatch.setenv("ARES_SIM_RUNNER", force)
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     return SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
 
 
@@ -369,7 +369,7 @@ def test_invalid_runner_override_is_rejected(monkeypatch):
 
 
 def test_cached_library_path_depends_on_source_and_header(monkeypatch, tmp_path):
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     source = tmp_path / "sim_interface.c"
     header = tmp_path / "sim_interface.h"
     source.write_text("/* source */")
@@ -426,7 +426,7 @@ def test_compile_handles_cache_directory_error(monkeypatch, tmp_path):
 
 def test_auto_falls_back_on_cache_path_error(monkeypatch, tmp_path):
     monkeypatch.setenv("ARES_SIM_RUNNER", "auto")
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
 
     def raise_oserror(cls):
         raise OSError("cache unavailable")
@@ -439,7 +439,7 @@ def test_auto_falls_back_on_cache_path_error(monkeypatch, tmp_path):
 
 def test_forced_runner_raises_on_cache_path_error(monkeypatch, tmp_path):
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
 
     def raise_oserror(cls):
         raise OSError("cache unavailable")
@@ -455,7 +455,7 @@ def test_runner_accepts_missing_progress_callback(
     monkeypatch, tmp_path, built_sim_unit
 ):
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     runner = SimulationRunner.load()
     assert runner is not None
     invoked: list[bool] = []
@@ -478,7 +478,7 @@ def test_missing_compiler_falls_back_to_python_runner(
     monkeypatch, tmp_path, built_sim_unit
 ):
     monkeypatch.setenv("ARES_SIM_RUNNER", "auto")
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
 
     sim_unit = SimUnit(
@@ -496,7 +496,7 @@ def test_missing_compiler_falls_back_to_python_runner(
 
 def test_forced_runner_without_compiler_raises(monkeypatch, tmp_path, built_sim_unit):
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
 
     with pytest.raises(RuntimeError, match="requires the C simulation runner"):
@@ -519,7 +519,7 @@ def test_native_runner_is_faster_than_python_loop(
     deliberately loose so loaded machines do not turn this into a flaky test.
     """
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
-    monkeypatch.setenv("ARES_SIM_RUNNER_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     assert SimulationRunner.load() is not None
 
     n_steps = 10_000

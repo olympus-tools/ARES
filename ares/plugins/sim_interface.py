@@ -41,6 +41,10 @@ from pathlib import Path
 
 import numpy.typing as npt
 
+from ares.utils.cache import (
+    SIM_RUNNER_LIBRARY_PREFIX,
+    ares_cache_dir,
+)
 from ares.utils.decorators import safely_run
 from ares.utils.hash import bin_based_hash
 from ares.utils.logger import create_logger
@@ -49,7 +53,6 @@ logger = create_logger(name=__name__)
 
 # environment variables to adapt behavior
 OVERRIDE_ENV = "ARES_SIM_RUNNER"
-CACHE_ENV = "ARES_SIM_RUNNER_CACHE"
 COMPILER_ENV = "ARES_CC"
 COMPILER_CANDIDATES = ("cc", "gcc", "clang")
 
@@ -181,7 +184,10 @@ class SimulationRunner:
         digest_hex = digest.hexdigest()[
             :16
         ]  # magic numer: 16 to keep filename somewhat short
-        return cls._cache_dir() / f"sim_interface-{digest_hex}{cls._library_suffix()}"
+        return (
+            ares_cache_dir()
+            / f"{SIM_RUNNER_LIBRARY_PREFIX}{digest_hex}{cls._library_suffix()}"
+        )
 
     @staticmethod
     @safely_run(
@@ -364,19 +370,6 @@ class SimulationRunner:
         if os.name == "nt":
             return ".dll"
         return ".so"
-
-    @staticmethod
-    def _cache_dir() -> Path:
-        override = os.environ.get(CACHE_ENV)
-        if override:
-            return Path(override).expanduser()
-        if os.name == "nt":
-            base = Path(
-                os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")
-            )
-        else:
-            base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-        return base / "ares"
 
     @staticmethod
     def _get_compiler() -> str | None:
