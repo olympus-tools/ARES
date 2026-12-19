@@ -31,10 +31,13 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import copy
 import ctypes
 import json
 import time
+from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 from typing import Any, ClassVar, Literal, TypeVar
@@ -46,13 +49,20 @@ from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
+from ares.plugins.sim_interface import (
+    GFUNCTYPE,
+    PROGRESS_CB,
+    SignalBinding,
+    SignalListBuffer,
+    SimulationRunner,
+)
 from ares.pydantic_models.datadictionary_model import (
     DataDictionaryModel,
     ParameterModel,
     SignalElement,
 )
 from ares.pydantic_models.workflow_model import SimUnitElement
-from ares.utils.decorators import error_msg, safely_run
+from ares.utils.decorators import error_msg
 from ares.utils.logger import create_logger
 from ares.utils.progress import AresProgress
 from ares.utils.typechecked_dev import typechecked_dev as typechecked
@@ -60,6 +70,97 @@ from ares.utils.typechecked_dev import typechecked_dev as typechecked
 logger = create_logger(name=__name__)
 
 AresBaseType = TypeVar("AresBaseType", AresSignal, AresParameter)
+
+
+@dataclass
+class MappedSignals:
+    """Signals mapped onto the Data Dictionary and the labels that are static.
+
+    Args:
+        signals (dict[str, AresSignal]): Mapped input signals keyed by DD label.
+        static_labels (set[str]): Labels whose value is a constant/default and
+            therefore identical for every time step.
+    """
+
+    signals: dict[str, AresSignal]
+    static_labels: set[str]
+
+
+class _StepProgress:
+    """Tracks progress-bar updates and 10% log messages for both run paths.
+    Should only available inside 'simunit.py'."""
+
+    def __init__(
+        self,
+        progress: AresProgress,
+        time_steps: int,
+        timestamps: np.ndarray,
+    ):
+        """Initializes the progress tracker.
+
+        Args:
+            progress (AresProgress): Progress bar to advance.
+            time_steps (int): Total number of simulation steps.
+            timestamps (np.ndarray): Timestamps used for the speedup hint;
+                                    a single zero when no input data was provided.
+        """
+        self._progress = progress
+        self._indices = [int(i * (time_steps - 1) / 10 + 0.5) for i in range(11)]
+        self._step = 0
+        self._last_step_idx = -1
+        self._completed = 0
+        self._timestamps = timestamps
+        self._time_real_start = time.perf_counter()
+        self._time_sim_start = float(timestamps[0])
+
+    def advance(self):
+        """Advances the progress bar by one step and reports 10% boundaries."""
+        self._completed += 1
+        self._progress.advance(1)
+        self._report(self._completed - 1)
+
+    def advance_to(self, step_idx: int):
+        """Advances the progress bar up to 'step_idx'.
+
+        Args:
+            step_idx (int): Zero-based index of the step that just completed.
+        """
+        steps = step_idx - self._last_step_idx
+        self._last_step_idx = step_idx
+        self._completed += steps
+        self._progress.advance(steps)
+        self._report(step_idx)
+
+    def finish(self, time_steps: int):
+        """Completes the progress bar when the native runner skipped callbacks.
+
+        Args:
+            time_steps (int): Total number of simulation steps.
+        """
+        remaining = time_steps - self._completed
+        if remaining > 0:
+            self._progress.advance(remaining)
+
+    def _report(self, step_idx: int):
+        """Logs a 10% boundary message when the step index reaches one.
+         Necessary to report progress back from processes outside of ares (e.g. c-simulation).
+
+        Args:
+            step_idx (int): Zero-based index of the step that just completed.
+        """
+        if self._step >= len(self._indices) or step_idx < self._indices[self._step]:
+            return
+        time_real_elapsed = time.perf_counter() - self._time_real_start
+        time_sim_elapsed = float(self._timestamps[step_idx]) - self._time_sim_start
+        time_speedup_hint = (
+            f" - speedup factor {time_sim_elapsed / time_real_elapsed:.1f}"
+            if time_real_elapsed > 0 and time_sim_elapsed > 0
+            else ""
+        )
+        logger.info(f"Simulation progress: {self._step * 10}%{time_speedup_hint}")
+        self._step += 1
+        self._time_real_start = time.perf_counter()
+        self._time_sim_start = float(self._timestamps[step_idx])
 
 
 class SimUnit:
@@ -110,6 +211,7 @@ class SimUnit:
         self.source_name: str | None = source_name
         self._sim_functions_init: list[Any] = []
         self._sim_functions_cyclical: list[Any] = []
+        self._sim_runner: SimulationRunner | None = SimulationRunner.load()
 
         self._dd: DataDictionaryModel = self._load_and_validate_dd(dd_path=dd_path)
         self._library: ctypes.CDLL = self._load_library()
@@ -166,11 +268,6 @@ class SimUnit:
         """
         library = ctypes.CDLL(self.file_path)
 
-        # sumunit should be always a void void function
-        # TODO: linter is throwing warning here - reportAttributeAccessIssue - i.O.?
-        library.argtypes = []
-        library.restype = None
-
         logger.info(
             f"Library '{self.file_path}' successfully loaded.",
         )
@@ -201,9 +298,8 @@ class SimUnit:
             try:
                 datatype = dd_element_value.datatype
                 size = dd_element_value.size
-                base_ctypes_type = SimUnit.DATATYPES[datatype][0]
+                ctypes_type = SimUnit.DATATYPES[datatype][0]
 
-                ctypes_type = base_ctypes_type
                 for dimension in reversed(size):
                     ctypes_type *= dimension
 
@@ -218,7 +314,7 @@ class SimUnit:
                     f"Failed to find data dictionary variable '{dd_element_name}' in simulation unit: Symbol not found or type mismatch. {e}",
                 )
                 continue
-            except Exception as e:
+            except (ValueError, TypeError) as e:
                 logger.warning(
                     f"An unexpected failure occurred while finding data dictionary variable '{dd_element_name}' in simulation unit: {e}",
                 )
@@ -293,6 +389,10 @@ class SimUnit:
 
         It processes input data, writes it to the C interface, calls the simulation
         function for each time step, and reads the output back as AresSignal objects.
+        It processes input data, writes it to the C interface, does a consistency check
+        and calls the simulations function for each time step
+        - c-runner:         data handling is done in C (fast, compiler is mandatory)
+        - python-runner:    data handling is done in python (slower, compiler not mandatory)
 
         Args:
             data (list[AresSignal] | None): List of AresSignal objects containing input signals with timestamps,
@@ -308,18 +408,19 @@ class SimUnit:
 
         sim_result: dict[str, AresSignal] = {}
         if data:
-            timestamps = np.empty((len(data[0].timestamps),), dtype=np.float32)
-            timestamps[:] = data[0].timestamps
+            timestamps = np.array(data[0].timestamps, dtype=np.float32)
         else:
-            timestamps = np.empty((1,), dtype=np.float32)
-            timestamps[:] = 0.0
-        time_steps = len(timestamps) if data else 1
+            timestamps = np.zeros((1,), dtype=np.float32)
+        time_steps = len(timestamps)
 
         # mapping and casting of signal list
         data_dict = self._list_to_dict(data if data else [])
-        mapped_data_dict = self._map_sim_input_data(
-            data_dict=data_dict, time_steps=time_steps
+        mapped_data = self._map_sim_input_data(
+            data_dict=data_dict,
+            time_steps=time_steps,
+            timestamps=timestamps,
         )
+        mapped_data_dict = mapped_data.signals
         mapped_data_dict = self._input_typecast(
             sim_input=mapped_data_dict, dd_element_dict=self._dd.signals or {}
         )
@@ -378,46 +479,32 @@ class SimUnit:
         # running cyclical functions
         if self._sim_functions_cyclical:
             logger.info(f"Running cyclical functions for {time_steps} time steps...")
-            progress_indices = [round(i * (time_steps - 1) / 10) for i in range(11)]
-            progress_step = 0
-            time_real_start = time.perf_counter()
-            time_sim_start = float(timestamps[0]) if data else 0.0
             with AresProgress(
                 "Simulation Progress", total=time_steps, percentage=True
             ) as progress:
-                for time_step_idx in range(time_steps):
-                    self._write_base_elements_to_dll(
-                        base_element_dict=mapped_data_dict,
-                        dd_scope=self._dd.signals or {},
-                        time_step_idx=time_step_idx,
+                step_progress = _StepProgress(
+                    progress=progress,
+                    time_steps=time_steps,
+                    timestamps=timestamps,
+                )
+                if self._sim_runner is not None:
+                    self._run_c_runner(
+                        sim_result=sim_result,
+                        mapped_data_dict=mapped_data_dict,
+                        output_signals=output_signals,
+                        time_steps=time_steps,
+                        progress=step_progress,
+                        static_labels=mapped_data.static_labels,
                     )
-                    for sim_function in self._sim_functions_cyclical:
-                        sim_function()
-                    step_result = self._read_dll_interface()
-                    for signal in output_signals:
-                        sim_result[signal].value[time_step_idx] = step_result[signal]
-
-                    progress.advance()
-                    if time_step_idx >= progress_indices[progress_step]:
-                        time_real_elapsed = time.perf_counter() - time_real_start
-                        time_sim_elapsed = (
-                            float(timestamps[time_step_idx]) - time_sim_start
-                            if data
-                            else 0.0
-                        )
-                        time_speedup_hint = (
-                            f" - speedup factor {time_sim_elapsed / time_real_elapsed:.1f}"
-                            if time_real_elapsed > 0 and time_sim_elapsed > 0
-                            else ""
-                        )
-                        logger.info(
-                            f"Simulation progress: {progress_step * 10}%{time_speedup_hint}"
-                        )
-                        progress_step += 1
-                        time_real_start = time.perf_counter()
-                        time_sim_start = (
-                            float(timestamps[time_step_idx]) if data else 0.0
-                        )
+                else:
+                    self._run_python_runner(
+                        sim_result=sim_result,
+                        mapped_data_dict=mapped_data_dict,
+                        output_signals=output_signals,
+                        time_steps=time_steps,
+                        progress=step_progress,
+                        static_labels=mapped_data.static_labels,
+                    )
 
         self._interface_consistency_check(interface_dict=sim_result, direction="Output")
 
@@ -425,7 +512,171 @@ class SimUnit:
         return list(sim_result.values())
 
     @typechecked
-    def _list_to_dict(self, items: list[AresBaseType]) -> dict[str, AresBaseType]:
+    def _run_python_runner(
+        self,
+        sim_result: dict[str, AresSignal],
+        mapped_data_dict: dict[str, AresSignal],
+        output_signals: list[str],
+        time_steps: int,
+        progress: _StepProgress,
+        static_labels: set[str],
+    ):
+        """Steps the simulation in Python, copying one time step at a time.
+
+        Static inputs are written once before the loop;
+        """
+        dynamic_labels = set(mapped_data_dict) - static_labels
+        if static_labels:
+            self._write_base_elements_to_dll(
+                base_element_dict=mapped_data_dict,
+                dd_scope=self._dd.signals or {},
+                time_step_idx=0,
+                labels=static_labels,
+            )
+        for time_step_idx in range(time_steps):
+            self._write_base_elements_to_dll(
+                base_element_dict=mapped_data_dict,
+                dd_scope=self._dd.signals or {},
+                time_step_idx=time_step_idx,
+                labels=dynamic_labels,
+            )
+            for sim_function in self._sim_functions_cyclical:
+                sim_function()
+            step_result = self._read_dll_interface()
+            for signal in output_signals:
+                sim_result[signal].value[time_step_idx] = step_result[signal]
+            progress.advance()
+
+    @typechecked
+    def _run_c_runner(
+        self,
+        sim_result: dict[str, AresSignal],
+        mapped_data_dict: dict[str, AresSignal],
+        output_signals: list[str],
+        time_steps: int,
+        progress: _StepProgress,
+        static_labels: set[str],
+    ):
+        """Steps the whole time series in one native call via the simulation runner.
+
+        Static inputs are written once before the loop;
+        """
+        input_bindings: list[SignalBinding] = []
+        for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
+            if dd_element_name not in mapped_data_dict:
+                continue
+            if dd_element_value.type not in ["in", "inout"]:
+                continue
+            expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
+            value = np.ascontiguousarray(
+                mapped_data_dict[dd_element_name].value, dtype=expected_dtype
+            )
+            input_bindings.append(
+                self._build_binding(
+                    dd_element_name=dd_element_name,
+                    dd_element_value=dd_element_value,
+                    value=value,
+                    time_steps=time_steps,
+                    write_once=dd_element_name in static_labels,
+                )
+            )
+
+        output_bindings: list[SignalBinding] = []
+        for signal in output_signals:
+            output_bindings.append(
+                self._build_binding(
+                    dd_element_name=signal,
+                    dd_element_value=self._dd.signals[signal],
+                    value=sim_result[signal].value,
+                    time_steps=time_steps,
+                )
+            )
+
+        # The SignalListBuffer owns the bindings, their NumPy buffers and the
+        # backing CSignalMapping array, keeping every C pointer valid until the
+        # call returns.
+        inputs = SignalListBuffer(input_bindings)
+        outputs = SignalListBuffer(output_bindings)
+
+        c_functions = (GFUNCTYPE * len(self._sim_functions_cyclical))()
+        for idx, sim_function in enumerate(self._sim_functions_cyclical):
+            c_functions[idx] = GFUNCTYPE(
+                ctypes.cast(sim_function, ctypes.c_void_p).value
+            )
+
+        def callback(step_idx: int):
+            progress.advance_to(step_idx)
+
+        status = self._sim_runner.run(
+            functions=c_functions,
+            num_functions=len(self._sim_functions_cyclical),
+            sim_steps=time_steps,
+            inputs=inputs,
+            outputs=outputs,
+            progress_cb=PROGRESS_CB(callback),
+        )
+        progress.finish(time_steps)
+        if status != 0:
+            raise RuntimeError(f"C simulation runner failed with status {status}.")
+
+    @typechecked
+    def _build_binding(
+        self,
+        dd_element_name: str,
+        dd_element_value: SignalElement,
+        value: np.ndarray,
+        time_steps: int,
+        write_once: bool = False,
+    ) -> SignalBinding:
+        """Validates one value buffer and binds it to its simulation global.
+
+        Args:
+            dd_element_name (str): Data Dictionary / shared-library variable name.
+            dd_element_value (SignalElement): DD entry describing datatype and size.
+            value (np.ndarray): Buffer whose first axis is the time dimension.
+            time_steps (int): Expected length of the time axis.
+            write_once (bool): Copy the buffer once before the loop. Only used
+                for static ``in`` signals.
+
+        Returns:
+            SignalBinding: Validated binding ready for the C runner.
+        """
+        expected_shape = tuple(dd_element_value.size)
+        if value.ndim < 1 or value.shape[0] != time_steps:
+            raise ValueError(
+                f"Signal '{dd_element_name}' has shape {value.shape}; expected a "
+                f"leading time axis of length {time_steps}."
+            )
+        if tuple(value.shape[1:]) != expected_shape:
+            raise ValueError(
+                f"Signal '{dd_element_name}' has trailing shape {value.shape[1:]}; "
+                f"data dictionary expects {expected_shape}."
+            )
+        if not value.flags["C_CONTIGUOUS"]:
+            raise ValueError(f"Signal '{dd_element_name}' buffer must be C-contiguous.")
+
+        expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
+        if value.dtype != expected_dtype:
+            raise TypeError(
+                f"Signal '{dd_element_name}' has dtype {value.dtype} (itemsize "
+                f"{value.dtype.itemsize}); data dictionary expects "
+                f"'{dd_element_value.datatype}' ({expected_dtype}, itemsize "
+                f"{expected_dtype.itemsize})."
+            )
+
+        element_count = 1
+        for dim in expected_shape:
+            element_count *= dim
+        return SignalBinding(
+            buffer=value,
+            target_global=ctypes.addressof(self._dll_interface[dd_element_name]),
+            num_bytes=element_count * value.dtype.itemsize,
+            write_once=write_once,
+        )
+
+    @staticmethod
+    @typechecked
+    def _list_to_dict(items: list[AresBaseType]) -> dict[str, AresBaseType]:
         """Converts a list of AresSignal or AresParameter objects to a dictionary keyed by label.
 
         Args:
@@ -443,36 +694,34 @@ class SimUnit:
             result_dict[item.label] = item
         return result_dict
 
-    @safely_run(
-        default_return=None,
-        exception_msg="Mapping dynamic simulation input to data source could not be executed.",
-        log=logger,
-        instance_el=["file_path", "dd_path"],
-    )
     @typechecked
     def _map_sim_input_data(
-        self, data_dict: dict[str, AresSignal], time_steps: int
-    ) -> dict[str, AresSignal]:
+        self,
+        data_dict: dict[str, AresSignal],
+        time_steps: int,
+        timestamps: np.ndarray,
+    ) -> MappedSignals:
         """Maps the provided input data to the expected simulation variables from the DD.
 
-        This method handles missing signals by checking for alternative names or assigning
-        a default static value of 0.
+        This method handles missing signals by checking for alternative names or, for
+        pure ``in`` signals, assigning a default static value of 0. Unmapped ``inout``
+        signals are left untouched, so the simulation unit keeps ownership of their
+        value instead of receiving a synthesized input every step. Labels whose value
+        is a constant alternative or the default are reported in ``static_labels``
+        (pure ``in`` signals only), so the runners can copy them once instead of every
+        step.
 
         Args:
             data_dict (dict[str, AresSignal]): Dictionary of input signals keyed by signal label.
             time_steps (int): The total number of simulation steps.
+            timestamps (np.ndarray): Timestamps vector
 
         Returns:
-            dict[str, AresSignal]: A dictionary of mapped AresSignal objects.
+            MappedSignals: Mapped AresSignal objects plus the labels of static inputs.
         """
 
         mapped_data_dict: dict[str, AresSignal] = {}
-
-        timestamps = (
-            data_dict[next(iter(data_dict))].timestamps
-            if data_dict
-            else np.arange(time_steps, dtype=np.float64)
-        )
+        static_labels: set[str] = set()
 
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             try:
@@ -486,12 +735,11 @@ class SimUnit:
                     logger.debug(
                         f"Data dictionary signal '{dd_element_name}' could be mapped to the original signal in data source.",
                     )
+                    mapped = True
                     continue
 
                 if dd_element_value.mapping_alternatives:
                     for alternative_value in dd_element_value.mapping_alternatives:
-                        mapped = False
-
                         if isinstance(alternative_value, str):
                             if alternative_value in data_dict:
                                 mapped_data_dict[dd_element_name] = data_dict[
@@ -515,6 +763,8 @@ class SimUnit:
                                 timestamps=timestamps,
                                 description=f"Static value as alternative: {alternative_value}",
                             )
+                            if dd_element_value.type == "in":
+                                static_labels.add(dd_element_name)
                             logger.info(
                                 f"Data dictionary signal '{dd_element_name}' has been mapped to constant value {alternative_value}.",
                             )
@@ -522,6 +772,12 @@ class SimUnit:
                             break
 
                 if not mapped:
+                    if dd_element_value.type == "inout":
+                        logger.debug(
+                            f"Data dictionary inout signal '{dd_element_name}' has no "
+                            "input mapping; leaving its value to the simulation unit.",
+                        )
+                        continue
                     default_init_value = 0
                     size = dd_element_value.size
                     np_dtype = self.DATATYPES[dd_element_value.datatype][1]
@@ -535,26 +791,22 @@ class SimUnit:
                         timestamps=timestamps,
                         description=f"Static value as alternative: {default_value}",
                     )
+                    if dd_element_value.type == "in":
+                        static_labels.add(dd_element_name)
                     logger.warning(
                         f"Data dictionary signal '{dd_element_name}' could not be mapped. Default constant value 0 has been assigned.",
                     )
 
-            except Exception as e:
-                logger.warning(
-                    f"Mapping dynamic simulation input to signal {dd_element_name} could not be executed: {e}",
-                )
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(
+                    f"Mapping simulation input '{dd_element_name}' failed: {e}"
+                ) from e
 
         logger.debug(
             "Mapping dynamic simulation input to data source has been successfully finished."
         )
-        return mapped_data_dict
+        return MappedSignals(signals=mapped_data_dict, static_labels=static_labels)
 
-    @safely_run(
-        default_return=None,
-        exception_msg="Mapping parameter input could not be executed.",
-        log=logger,
-        instance_el=["file_path", "dd_path"],
-    )
     @typechecked
     def _map_sim_input_parameters(
         self, parameter_dict: dict[str, AresParameter]
@@ -585,12 +837,11 @@ class SimUnit:
                     logger.debug(
                         f"Data dictionary parameter '{dd_element_name}' could be mapped to the original parameter in parameter sourcee.",
                     )
+                    mapped = True
                     continue
 
                 if dd_element_value.mapping_alternatives:
                     for alternative_value in dd_element_value.mapping_alternatives:
-                        mapped = False
-
                         if isinstance(alternative_value, str):
                             if alternative_value in parameter_dict:
                                 mapped_parameter_dict[dd_element_name] = parameter_dict[
@@ -627,28 +878,21 @@ class SimUnit:
                         f"Data dictionary parameter '{dd_element_name}' could not be mapped. Default constant value 0 has been assigned.",
                     )
 
-            except Exception as e:
-                logger.warning(
-                    f"Mapping parameter '{dd_element_name}' could not be executed: {e}",
-                )
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(
+                    f"Mapping simulation parameter '{dd_element_name}' failed: {e}"
+                ) from e
 
         logger.debug("Mapping parameter input has been successfully finished.")
         return mapped_parameter_dict
 
-    @safely_run(
-        default_return=None,
-        exception_msg="Writing value to library interface could not be executed.",
-        log=logger,
-        include_args=["dd_element_name", "input_value", "size"],
-        instance_el=["file_path", "dd_path"],
-    )
     @typechecked
     def _write_value_to_dll(
         self,
         dd_element_name: str,
         input_value: np.ndarray | np.generic,
         size: list[int],
-    ) -> None:
+    ):
         """Core method to write a single value to the DLL interface.
 
         Handles scalars and arrays with any number of dimensions by writing the
@@ -670,6 +914,7 @@ class SimUnit:
         base_element_dict: Mapping[str, AresSignal | AresParameter],
         dd_scope: Mapping[str, SignalElement | ParameterModel],
         time_step_idx: int | None = None,
+        labels: set[str] | None = None,
     ):
         """Writes base elements (parameters or signals) to the DLL interface.
 
@@ -683,8 +928,12 @@ class SimUnit:
                 section from the Data Dictionary (signals or parameters).
             time_step_idx (int | None): Time step index for signal values. Use ``None``
                 for parameters which have no time dimension.
+            labels (set[str] | None): When given, only write elements whose labels are
+                in this set. ``None`` writes every element in ``dd_scope``.
         """
         for dd_element_name, dd_element_value in dd_scope.items():
+            if labels is not None and dd_element_name not in labels:
+                continue
             try:
                 element_type = getattr(dd_element_value, "type", None)
                 if element_type is not None and element_type not in ["in", "inout"]:
@@ -708,10 +957,10 @@ class SimUnit:
                         f"Element '{dd_element_name}' defined in data dictionary but not provided in input.",
                     )
 
-            except Exception as e:
-                logger.warning(
-                    f"Warning writing element '{dd_element_name}' to '{self.file_path}' library not possible: {e}",
-                )
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(
+                    f"Writing element '{dd_element_name}' to '{self.file_path}' failed: {e}"
+                ) from e
 
     @typechecked
     def _input_typecast(
@@ -722,7 +971,9 @@ class SimUnit:
         """Cast all values in the input dictionary to the numpy dtypes defined in the Data Dictionary.
 
         Ensures all AresSignal and AresParameter values are in the correct numeric format
-        before being written to the simulation interface.
+        before being written to the simulation interface. Signals/parameters shared by
+        several DD elements are cast on copies so each entry keeps its own dtype without
+        mutating the shared source; uniquely mapped entries are cast in place.
 
         Args:
             sim_input (dict[str, AresBaseType]): Dictionary of AresSignal or AresParameter
@@ -731,19 +982,30 @@ class SimUnit:
                 section (signals or parameters) providing the expected dtypes.
 
         Returns:
-            dict[str, AresBaseType]: The input dictionary with ``dtype_cast`` applied to
-                each matching entry.
+            dict[str, AresBaseType]: The input dictionary with each matching entry cast to
+                its DD dtype.
         """
+        aliased_ids = Counter(
+            id(sim_input[dd_element_name])
+            for dd_element_name in dd_element_dict
+            if dd_element_name in sim_input
+        )
         for dd_element_name, dd_element_value in dd_element_dict.items():
             try:
-                if dd_element_name in sim_input:
-                    sim_input[dd_element_name].dtype_cast(
-                        self.DATATYPES[dd_element_value.datatype][1]
-                    )
-            except Exception as e:
-                logger.warning(
-                    f"Typecast of dd element '{dd_element_name}' to '{dd_element_value.datatype}' failed: {e}",
-                )
+                if dd_element_name not in sim_input:
+                    continue
+                source_element = sim_input[dd_element_name]
+                target_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                if aliased_ids[id(source_element)] > 1:
+                    typed_element = copy.copy(source_element)
+                    typed_element.dtype_cast(target_dtype)
+                    sim_input[dd_element_name] = typed_element
+                else:
+                    source_element.dtype_cast(target_dtype)
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(
+                    f"Typecast of DD element '{dd_element_name}' to '{dd_element_value.datatype}' failed: {e}"
+                ) from e
         return sim_input
 
     @typechecked
@@ -773,10 +1035,10 @@ class SimUnit:
                 else:
                     step_result[dd_element_name] = np.ctypeslib.as_array(sim_var)
 
-            except Exception as e:
-                logger.warning(
-                    f"Reading output value '{dd_element_name}' from '{self.file_path}' library has not been successful: {e}",
-                )
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(
+                    f"Reading output value '{dd_element_name}' from '{self.file_path}' failed: {e}"
+                ) from e
 
         return step_result
 
@@ -854,10 +1116,10 @@ class SimUnit:
                     logger.warning(
                         f"There might be a problem regarding data consistency. {direction} variable '{label}' contains Inf values."
                     )
-            except Exception as e:
-                logger.warning(
+            except (AttributeError, TypeError, ValueError) as e:
+                raise ValueError(
                     f"Could not check {direction} variable '{label}' for NaN/Inf: {e}"
-                )
+                ) from e
 
 
 def ares_plugin(plugin_input: SimUnitElement):
@@ -893,38 +1155,48 @@ def ares_plugin(plugin_input: SimUnitElement):
     total_variants = sum(
         len(parameter_list) for parameter_list in parameter_lists
     ) * sum(len(data_list) for data_list in data_lists)
+
+    parameter_inputs: list[tuple[AresParamInterface, list[AresParameter]]] = []
+    for parameter_list in parameter_lists:
+        for parameter_obj in parameter_list:
+            parameter_inputs.append(
+                (
+                    parameter_obj,
+                    parameter_obj.get(
+                        label_filter=label_filter_parameter,
+                        transpose=plugin_input.transpose_parameter,
+                    ),
+                )
+            )
+
     with AresProgress("Simulation Variants", total=total_variants) as progress:
-        for parameter_list in parameter_lists:
-            for parameter_obj in parameter_list:
-                for data_list in data_lists:
-                    for data_obj in data_list:
-                        dependencies = [parameter_obj.hash, data_obj.hash]
+        for data_list in data_lists:
+            for data_obj in data_list:
+                sim_data = data_obj.get(
+                    stepsize=plugin_input.stepsize,
+                    label_filter=label_filter_signal,
+                    vstack_pattern=plugin_input.vstack_pattern,
+                    resample_method=plugin_input.resample_method,
+                    resample_tolerance=plugin_input.resample_tolerance,
+                    source_priority=plugin_input.source_priority,
+                )
 
-                        sim_data = data_obj.get(
-                            stepsize=plugin_input.stepsize,
-                            label_filter=label_filter_signal,
-                            vstack_pattern=plugin_input.vstack_pattern,
-                            resample_method=plugin_input.resample_method,
-                            resample_tolerance=plugin_input.resample_tolerance,
-                            source_priority=plugin_input.source_priority,
+                for parameter_obj, sim_parameters in parameter_inputs:
+                    dependencies = [parameter_obj.hash, data_obj.hash]
+
+                    sim_result = sim_unit.run(
+                        data=sim_data,
+                        parameters=sim_parameters,
+                    )
+
+                    if sim_result is not None:
+                        AresDataInterface.create(
+                            data=sim_result,
+                            dependencies=dependencies,
                         )
-
-                        sim_result = sim_unit.run(
-                            data=sim_data,
-                            parameters=parameter_obj.get(
-                                label_filter=label_filter_parameter,
-                                transpose=plugin_input.transpose_parameter,
-                            ),
+                    else:
+                        logger.warning(
+                            f"Simulation returned no result for parameter hash '{parameter_obj.hash}' "
+                            f"and data hash '{data_obj.hash}'."
                         )
-
-                        if sim_result is not None:
-                            AresDataInterface.create(
-                                data=sim_result,
-                                dependencies=dependencies,
-                            )
-                        else:
-                            logger.warning(
-                                f"Simulation returned no result for parameter hash '{parameter_obj.hash}' "
-                                f"and data hash '{data_obj.hash}'."
-                            )
-                        progress.advance()
+                    progress.advance()
