@@ -13,10 +13,8 @@ ________________________________________________________________________
 |              Automated Rapid Embedded Simulation (c)                 |
 |______________________________________________________________________|
 
-Copyright 2025 olympus-tools contributors. Dependencies and licenses
-are listed in the NOTICE file:
-
-    https://github.com/olympus-tools/ARES/blob/master/NOTICE
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -103,8 +101,7 @@ int run_global_simulation(GlobalSimFunc *functions, int num_functions, int sim_s
         }
 
         // progress callback |
-        if (progress_callback != NULL && progress_idx <= 10 &&
-            i >= boundaries[progress_idx]) {
+        if (progress_callback != NULL && progress_idx <= 10 && i >= boundaries[progress_idx]) {
             progress_callback(i);
             progress_idx++;
         }
