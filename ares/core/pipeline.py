@@ -43,6 +43,7 @@ from ares.pydantic_models.workflow_model import (
     PluginElement,
     SimUnitElement,
 )
+from ares.utils.cache import ares_cache_dir
 from ares.utils.decorators import error_msg
 from ares.utils.logger import create_logger, logger_workflow_element
 from ares.utils.progress import AresProgress
@@ -185,3 +186,4 @@ def pipeline(wf_path: Path, output_dir: Path | None, meta_data: dict[str, Any]) 
     ares_wf.save(output_dir=output_dir)
     logger.info("ARES pipeline successfully finished.")
     logger.info(f"Log files were saved to: {logger.log_dir.resolve()}")
+    logger.info(f"ARES cache directory: {ares_cache_dir().resolve()}")
