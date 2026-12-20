@@ -299,15 +299,15 @@ class SimulationRunner:
             if not path.exists()
         ]
         if missing_paths:
-            missing = ", ".join(f"'{path}'" for path in missing_paths)
+            missing_paths_str = ", ".join(f"'{path}'" for path in missing_paths)
             if force_crunner:
                 logger.error(
                     f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
-                    f"but {missing} is missing.",
+                    f"but {missing_paths_str} is missing.",
                 )
                 raise RuntimeError
             logger.info(
-                f"sim_interface source files not found ({missing}): using the default python loop variant.",
+                f"sim_interface source files not found ({missing_paths_str}): using the default python loop variant.",
             )
             return None
 
