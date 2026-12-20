@@ -47,7 +47,6 @@ from ares.interface.data.ares_signal import AresSignal
 from ares.plugins import simunit as simunit_module
 from ares.plugins.sim_interface import (
     GFUNCTYPE,
-    PROGRESS_CB,
     SignalBinding,
     SignalListBuffer,
     SimulationRunner,
@@ -248,7 +247,7 @@ def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_si
     """The C bindings must carry write_once for static 'in' signals only."""
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit, force="crunner")
     assert sim_unit._sim_runner is not None
-    captured: dict[str, SignalListBuffer] = {}
+    captured: dict[str, list[SignalBinding]] = {}
     original_run = sim_unit._sim_runner.run
 
     def spy(**kwargs):
@@ -258,7 +257,7 @@ def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_si
     monkeypatch.setattr(sim_unit._sim_runner, "run", spy)
     sim_unit.run(data=_inputs(n_steps=7), parameters=[])
 
-    write_once = [binding.write_once for binding in captured["inputs"]._bindings]
+    write_once = [binding.write_once for binding in captured["inputs"]]
     assert write_once == [False, True, False, False, True]
 
 
@@ -463,18 +462,25 @@ def test_runner_accepts_missing_progress_callback(
     assert runner is not None
     invoked: list[bool] = []
     callback = GFUNCTYPE(lambda: invoked.append(True))
-    functions = (GFUNCTYPE * 1)(callback)
 
-    status = runner.run(
-        functions=functions,
-        num_functions=1,
-        sim_steps=1,
-        inputs=SignalListBuffer([]),
-        outputs=SignalListBuffer([]),
-    )
+    runner.run(functions=[callback], sim_steps=1, inputs=[], outputs=[])
 
-    assert status == 0
     assert invoked == [True]
+
+
+@pytest.mark.parametrize("sim_steps, functions", [(0, [lambda: None]), (3, [])])
+def test_runner_raises_for_invalid_arguments(
+    monkeypatch, tmp_path, built_sim_unit, sim_steps, functions
+):
+    """The C runner rejects empty work; the failure must surface as RuntimeError."""
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    runner = SimulationRunner.load()
+    assert runner is not None
+    c_functions = [GFUNCTYPE(function) for function in functions]
+
+    with pytest.raises(RuntimeError, match="status 1"):
+        runner.run(functions=c_functions, sim_steps=sim_steps, inputs=[], outputs=[])
 
 
 class _RecordingProgress:
@@ -515,19 +521,15 @@ def _c_runner_callback_steps(monkeypatch, tmp_path: Path, n_steps: int) -> list[
     runner = SimulationRunner.load()
     assert runner is not None
     steps: list[int] = []
-    progress_cb = PROGRESS_CB(steps.append)
-    functions = (GFUNCTYPE * 1)(GFUNCTYPE(lambda: None))
 
-    status = runner.run(
-        functions=functions,
-        num_functions=1,
+    runner.run(
+        functions=[GFUNCTYPE(lambda: None)],
         sim_steps=n_steps,
-        inputs=SignalListBuffer([]),
-        outputs=SignalListBuffer([]),
-        progress_cb=progress_cb,
+        inputs=[],
+        outputs=[],
+        progress_cb=steps.append,
     )
 
-    assert status == 0
     return steps
 
 

@@ -36,6 +36,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -332,38 +333,46 @@ class SimulationRunner:
 
     def run(
         self,
-        functions: ctypes.Array,
-        num_functions: int,
+        functions: Sequence[Callable[[], None]],
         sim_steps: int,
-        inputs: SignalListBuffer | None,
-        outputs: SignalListBuffer | None,
-        progress_cb: PROGRESS_CB | None = None,
-    ) -> int:
+        inputs: Sequence[SignalBinding],
+        outputs: Sequence[SignalBinding],
+        progress_cb: Callable[[int], None] | None = None,
+    ) -> None:
         """Execute the simulation in C.
 
-        Args:
-            functions: ctypes array of 'GlobalSimFunc' entries (the cyclical
-                simulation functions) which must outlive this call.
-            num_functions: Number of entries in 'functions'.
-            sim_steps: Number of time steps to simulate.
-            inputs: Owned input signal mappings (pass an empty 'SignalListBuffer'
-                for no inputs; the C runner rejects a NULL list).
-            outputs: Owned output signal mappings (pass an empty
-                'SignalListBuffer' for no outputs).
-            progress_cb: Optional callback fired at the 10% boundaries of the
-                step range.
+        All ctypes plumbing (function pointer array, signal lists, callback wrapper)
+        is built here and kept alive for the duration of the native call.
 
-        Returns:
-            The runner's return code (0 :success, 1: fail).
+        Args:
+            functions: The cyclical simulation functions (ctypes function pointers),
+                called in the given order in every step.
+            sim_steps: Number of time steps to simulate.
+            inputs: Input signal bindings (may be empty).
+            outputs: Output signal bindings (may be empty).
+            progress_cb: Optional callback receiving the step index, fired at the
+                10% boundaries of the step range.
         """
-        return self._run_global_simulation(
-            functions,
-            num_functions,
+        c_functions = (GFUNCTYPE * len(functions))()
+        for idx, function in enumerate(functions):
+            c_functions[idx] = GFUNCTYPE(ctypes.cast(function, ctypes.c_void_p).value)
+
+        # The list buffers own the bindings, their NumPy buffers and the backing
+        # CSignalMapping arrays, keeping every C pointer valid until the call returns.
+        input_list = SignalListBuffer(list(inputs))
+        output_list = SignalListBuffer(list(outputs))
+        c_progress_cb = PROGRESS_CB(progress_cb) if progress_cb else PROGRESS_CB()
+
+        status = self._run_global_simulation(
+            c_functions,
+            len(functions),
             sim_steps,
-            ctypes.byref(inputs.signal_list) if inputs is not None else None,
-            ctypes.byref(outputs.signal_list) if outputs is not None else None,
-            progress_cb if progress_cb is not None else PROGRESS_CB(),
+            ctypes.byref(input_list.signal_list),
+            ctypes.byref(output_list.signal_list),
+            c_progress_cb,
         )
+        if status != 0:
+            raise RuntimeError(f"C simulation runner failed with status {status}.")
 
     @staticmethod
     def _library_suffix() -> str:

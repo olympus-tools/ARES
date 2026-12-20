@@ -49,13 +49,7 @@ from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
-from ares.plugins.sim_interface import (
-    GFUNCTYPE,
-    PROGRESS_CB,
-    SignalBinding,
-    SignalListBuffer,
-    SimulationRunner,
-)
+from ares.plugins.sim_interface import SignalBinding, SimulationRunner
 from ares.pydantic_models.datadictionary_model import (
     DataDictionaryModel,
     ParameterModel,
@@ -591,31 +585,13 @@ class SimUnit:
                 )
             )
 
-        # The SignalListBuffer owns the bindings, their NumPy buffers and the
-        # backing CSignalMapping array, keeping every C pointer valid until the
-        # call returns.
-        inputs = SignalListBuffer(input_bindings)
-        outputs = SignalListBuffer(output_bindings)
-
-        c_functions = (GFUNCTYPE * len(self._sim_functions_cyclical))()
-        for idx, sim_function in enumerate(self._sim_functions_cyclical):
-            c_functions[idx] = GFUNCTYPE(
-                ctypes.cast(sim_function, ctypes.c_void_p).value
-            )
-
-        def callback(step_idx: int):
-            progress.advance_to(step_idx)
-
-        status = self._sim_runner.run(
-            functions=c_functions,
-            num_functions=len(self._sim_functions_cyclical),
+        self._sim_runner.run(
+            functions=self._sim_functions_cyclical,
             sim_steps=time_steps,
-            inputs=inputs,
-            outputs=outputs,
-            progress_cb=PROGRESS_CB(callback),
+            inputs=input_bindings,
+            outputs=output_bindings,
+            progress_cb=progress.advance_to,
         )
-        if status != 0:
-            raise RuntimeError(f"C simulation runner failed with status {status}.")
         progress.finish()
 
     @typechecked
