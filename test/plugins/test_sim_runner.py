@@ -45,6 +45,7 @@ import numpy as np
 import pytest
 
 from ares.interface.data.ares_signal import AresSignal
+from ares.interface.parameter.ares_parameter import AresParameter
 from ares.plugins import simunit as simunit_module
 from ares.plugins.sim_interface import (
     GFUNCTYPE,
@@ -66,6 +67,9 @@ double g_out1 = 0.0;
 float g_alias_out = 0.0f;
 uint32_t g_arr_out[3] = {0, 0, 0};
 int32_t g_inout = 0;
+float g_param_keep = 1.0f;
+float g_param_const = 1.0f;
+uint32_t g_param_arr[3] = {5, 6, 7};
 
 void ares_simunit_init_1(void) {
   g_out1 = 0.0;
@@ -114,7 +118,19 @@ DD = {
         "g_arr_out": {"type": "out", "datatype": "uint32", "size": [3]},
         "g_inout": {"type": "inout", "datatype": "int32", "size": []},
     },
-    "parameters": {},
+    "parameters": {
+        "g_param_keep": {"datatype": "float", "size": []},
+        "g_param_const": {
+            "datatype": "float",
+            "size": [],
+            "mapping_alternatives": [3.5],
+        },
+        "g_param_arr": {
+            "datatype": "uint32",
+            "size": [3],
+            "mapping_alternatives": ["param_arr_source"],
+        },
+    },
 }
 
 
@@ -261,6 +277,45 @@ def test_unmapped_inout_is_left_to_the_simulation_unit(
     np.testing.assert_array_equal(
         values["g_inout"], np.arange(1, n_steps + 1, dtype=np.int32)
     )
+
+
+def test_unmapped_parameter_gets_no_value_and_warns_once(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Parameters without source and alternative are skipped, not defaulted to 0."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    warnings: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
+    source = AresParameter(
+        label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
+    )
+
+    mapped = sim_unit._map_sim_input_parameters(
+        parameter_dict={"param_arr_source": source}
+    )
+
+    assert set(mapped) == {"g_param_const", "g_param_arr"}
+    unmapped_warnings = [message for message in warnings if "g_param_keep" in message]
+    assert len(unmapped_warnings) == 1
+
+
+def test_run_keeps_initial_value_of_unmapped_parameter(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Only mapped parameters are written, the others keep the unit's initial value."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    warnings: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
+    source = AresParameter(
+        label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
+    )
+
+    sim_unit.run(data=_inputs(n_steps=3), parameters=[source])
+
+    assert sim_unit._dll_interface["g_param_keep"].value == 1.0
+    assert sim_unit._dll_interface["g_param_const"].value == 3.5
+    assert list(sim_unit._dll_interface["g_param_arr"]) == [1, 2, 3]
+    assert len([message for message in warnings if "g_param_keep" in message]) == 1
 
 
 def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_sim_unit):

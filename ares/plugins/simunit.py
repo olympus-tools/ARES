@@ -813,16 +813,17 @@ class SimUnit:
     ) -> dict[str, AresParameter]:
         """Maps the provided parameters to the expected simulation variables from the DD.
 
-        Handles missing parameters by checking mapping_alternatives or assigning a
-        default value of 0. Unlike signal mapping, parameters have no time dimension.
+        Handles missing parameters by checking mapping_alternatives. Parameters that
+        cannot be mapped at all are left out, so the simulation unit keeps its own
+        initial value. Unlike signal mapping, parameters have no time dimension.
 
         Args:
             parameter_dict (dict[str, AresParameter]): Dictionary of input parameters
                 keyed by label.
 
         Returns:
-            dict[str, AresParameter]: A dictionary of all DD parameters, mapped to
-                either a provided, alternative, or default value.
+            dict[str, AresParameter]: A dictionary of all DD parameters that could be
+                mapped to either a provided or an alternative value.
         """
         mapped_parameter_dict: dict[str, AresParameter] = {}
 
@@ -867,16 +868,9 @@ class SimUnit:
                             break
 
                 if not mapped:
-                    size = dd_element_value.size
-
-                    np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
-                    mapped_parameter_dict[dd_element_name] = AresParameter(
-                        label=dd_element_name,
-                        value=np.zeros(size, dtype=np_dtype),
-                        description="Default value: 0",
-                    )
                     logger.warning(
-                        f"Data dictionary parameter '{dd_element_name}' could not be mapped. Default constant value 0 has been assigned.",
+                        f"Data dictionary parameter '{dd_element_name}' could not be mapped. "
+                        "No value is written, the simulation unit keeps its initial value.",
                     )
 
             except (KeyError, TypeError, ValueError) as e:
