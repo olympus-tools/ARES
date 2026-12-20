@@ -596,6 +596,25 @@ class SimUnit:
         )
         progress.finish()
 
+    @error_msg(
+        exception_msg="Failed to build simulation signal binding.",
+        exception_map={
+            ValueError: (
+                "Signal buffer must have a leading time axis of length time_steps, "
+                "trailing dimensions matching the data dictionary, and C-contiguous "
+                "storage."
+            ),
+            TypeError: "Signal buffer dtype must match the data dictionary datatype.",
+        },
+        log=logger,
+        include_args=[
+            "dd_element_name",
+            "dd_element_value",
+            "time_steps",
+            "write_once",
+        ],
+        instance_el=["file_path", "dd_path"],
+    )
     @typechecked
     def _build_binding(
         self,
@@ -620,26 +639,15 @@ class SimUnit:
         """
         expected_shape = tuple(dd_element_value.size)
         if value.ndim < 1 or value.shape[0] != time_steps:
-            raise ValueError(
-                f"Signal '{dd_element_name}' has shape {value.shape}; expected a "
-                f"leading time axis of length {time_steps}."
-            )
+            raise ValueError()
         if tuple(value.shape[1:]) != expected_shape:
-            raise ValueError(
-                f"Signal '{dd_element_name}' has trailing shape {value.shape[1:]}; "
-                f"data dictionary expects {expected_shape}."
-            )
+            raise ValueError()
         if not value.flags["C_CONTIGUOUS"]:
-            raise ValueError(f"Signal '{dd_element_name}' buffer must be C-contiguous.")
+            raise ValueError()
 
         expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
         if value.dtype != expected_dtype:
-            raise TypeError(
-                f"Signal '{dd_element_name}' has dtype {value.dtype} (itemsize "
-                f"{value.dtype.itemsize}); data dictionary expects "
-                f"'{dd_element_value.datatype}' ({expected_dtype}, itemsize "
-                f"{expected_dtype.itemsize})."
-            )
+            raise TypeError()
 
         element_count = 1
         for dim in expected_shape:

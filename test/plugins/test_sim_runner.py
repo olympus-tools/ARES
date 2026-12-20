@@ -326,23 +326,30 @@ def test_input_typecast_does_not_mutate_aliased_source(
 
 
 def test_build_binding_rejects_mismatched_trailing_shape(
-    monkeypatch, tmp_path, built_sim_unit
+    monkeypatch, tmp_path, built_sim_unit, caplog
 ):
+    """Logs signal and simulation-unit context for an invalid buffer shape."""
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
     value = np.zeros((5, 4), dtype=np.uint32)
 
-    with pytest.raises(ValueError, match="trailing shape"):
+    with pytest.raises(ValueError, match="trailing dimensions"):
         sim_unit._build_binding("g_arr_in", sim_unit._dd.signals["g_arr_in"], value, 5)
+
+    assert "trailing dimensions matching the data dictionary" in caplog.text
+    assert "g_arr_in" in caplog.text
+    assert "file_path" in caplog.text
 
 
 def test_build_binding_rejects_wrong_dtype_itemsize(
-    monkeypatch, tmp_path, built_sim_unit
+    monkeypatch, tmp_path, built_sim_unit, caplog
 ):
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
     value = np.zeros((5,), dtype=np.float64)
 
-    with pytest.raises(TypeError, match="itemsize"):
+    with pytest.raises(TypeError, match="dtype must match"):
         sim_unit._build_binding("g_in1", sim_unit._dd.signals["g_in1"], value, 5)
+
+    assert "Signal buffer dtype must match the data dictionary datatype." in caplog.text
 
 
 def test_build_binding_rejects_wrong_same_width_dtype(
@@ -351,7 +358,7 @@ def test_build_binding_rejects_wrong_same_width_dtype(
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
     value = np.zeros((5,), dtype=np.int32)
 
-    with pytest.raises(TypeError, match="float32"):
+    with pytest.raises(TypeError, match="dtype must match"):
         sim_unit._build_binding("g_in1", sim_unit._dd.signals["g_in1"], value, 5)
 
 
@@ -361,7 +368,7 @@ def test_build_binding_rejects_non_contiguous_buffer(
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
     value = np.zeros((5, 6), dtype=np.uint32)[:, ::2]
 
-    with pytest.raises(ValueError, match="C-contiguous"):
+    with pytest.raises(ValueError, match="C-contiguous storage"):
         sim_unit._build_binding("g_arr_in", sim_unit._dd.signals["g_arr_in"], value, 5)
 
 
@@ -379,7 +386,7 @@ def test_runner_rejects_mismatched_input_shape(monkeypatch, tmp_path, built_sim_
         )
     )
 
-    with pytest.raises(ValueError, match="trailing shape"):
+    with pytest.raises(ValueError, match="trailing dimensions matching"):
         sim_unit.run(data=data, parameters=[])
 
 
