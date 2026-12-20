@@ -51,6 +51,9 @@ from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.plugins.sim_interface import SignalBinding, SimulationRunner
 from ares.pydantic_models.datadictionary_model import (
     DataDictionaryModel,
+    InModel,
+    InoutModel,
+    OutModel,
     ParameterModel,
     SignalElement,
 )
@@ -584,7 +587,7 @@ class SimUnit:
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             if dd_element_name not in mapped_data_dict:
                 continue
-            if dd_element_value.type not in ["in", "inout"]:
+            if not isinstance(dd_element_value, (InModel, InoutModel)):
                 continue
             expected_dtype = np.dtype(
                 self.DATATYPES[dd_element_value.datatype].np_dtype
@@ -781,7 +784,7 @@ class SimUnit:
 
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             try:
-                if dd_element_value.type not in ["in", "inout"]:
+                if not isinstance(dd_element_value, (InModel, InoutModel)):
                     continue
 
                 resolution = self._resolve_mapping(
@@ -796,7 +799,7 @@ class SimUnit:
                     mapped_data_dict[dd_element_name] = resolution.value
                     continue
 
-                if resolution is None and dd_element_value.type == "inout":
+                if resolution is None and isinstance(dd_element_value, InoutModel):
                     logger.debug(
                         f"Data dictionary inout signal '{dd_element_name}' has no "
                         "input mapping; leaving its value to the simulation unit.",
@@ -825,7 +828,7 @@ class SimUnit:
                     timestamps=timestamps,
                     description=description,
                 )
-                if dd_element_value.type == "in":
+                if isinstance(dd_element_value, InModel):
                     static_labels.add(dd_element_name)
 
             except (KeyError, TypeError, ValueError) as e:
@@ -942,8 +945,7 @@ class SimUnit:
             if labels is not None and dd_element_name not in labels:
                 continue
             try:
-                element_type = getattr(dd_element_value, "type", None)
-                if element_type is not None and element_type not in ["in", "inout"]:
+                if isinstance(dd_element_value, OutModel):
                     continue
 
                 if dd_element_name in base_element_dict:
@@ -1021,7 +1023,7 @@ class SimUnit:
         step_result: dict[str, Any] = {}
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             try:
-                if dd_element_value.type not in ["out", "inout"]:
+                if not isinstance(dd_element_value, (OutModel, InoutModel)):
                     continue
 
                 sim_var = self._dll_interface[dd_element_name]
@@ -1063,25 +1065,17 @@ class SimUnit:
         """
         dd_element_keys = []
 
-        for dd_element_name, dd_element_value in (
-            getattr(self._dd, dd_element_type) or {}
-        ).items():
-            if dd_element_type == "parameters" or dd_element_value.type in [
-                "in",
-                "inout",
-            ]:
-                if dd_element_name not in dd_element_keys:
-                    dd_element_keys.append(dd_element_name)
-                if (
-                    hasattr(dd_element_value, "mapping_alternatives")
-                    and dd_element_value.mapping_alternatives
-                ):
-                    for alternative in dd_element_value.mapping_alternatives:
-                        if (
-                            isinstance(alternative, str)
-                            and alternative not in dd_element_keys
-                        ):
-                            dd_element_keys.append(alternative)
+        dd_scope = (
+            self._dd.signals if dd_element_type == "signals" else self._dd.parameters
+        )
+        for dd_element_name, dd_element_value in (dd_scope or {}).items():
+            if isinstance(dd_element_value, OutModel):
+                continue
+            if dd_element_name not in dd_element_keys:
+                dd_element_keys.append(dd_element_name)
+            for alternative in dd_element_value.mapping_alternatives:
+                if isinstance(alternative, str) and alternative not in dd_element_keys:
+                    dd_element_keys.append(alternative)
 
         return dd_element_keys
 

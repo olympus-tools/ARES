@@ -425,6 +425,46 @@ def test_c_runner_casts_aliased_input_to_each_dd_dtype(
     np.testing.assert_array_equal(results["g_alias_out"], expected)
 
 
+def test_input_keys_list_inputs_and_string_alternatives(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Lookup keys cover in/inout signals and string aliases, never outputs."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+
+    assert sim_unit.input_keys("signals") == [
+        "g_in1",
+        "g_in2",
+        "g_alias_in",
+        "g_scalar_in",
+        "g_arr_in",
+        "g_inout",
+    ]
+    assert sim_unit.input_keys("parameters") == [
+        "g_param_keep",
+        "g_param_const",
+        "g_param_arr",
+        "param_arr_source",
+    ]
+
+
+def test_write_to_dll_skips_output_signals(monkeypatch, tmp_path, built_sim_unit):
+    """Output signals must never be written into the simulation unit's globals."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    output = AresSignal(
+        label="g_out1",
+        value=np.array([9.0], dtype=np.float64),
+        timestamps=np.zeros(1, dtype=np.float32),
+    )
+
+    sim_unit._write_base_elements_to_dll(
+        base_element_dict={"g_out1": output},
+        dd_scope=sim_unit._dd.signals,
+        time_step_idx=0,
+    )
+
+    assert sim_unit._dll_interface["g_out1"].value == 0.0
+
+
 def test_run_does_not_change_dtype_of_provided_signals_and_parameters(
     monkeypatch, tmp_path, built_sim_unit
 ):
