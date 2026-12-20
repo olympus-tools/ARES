@@ -390,10 +390,11 @@ def test_runner_rejects_mismatched_input_shape(monkeypatch, tmp_path, built_sim_
         sim_unit.run(data=data, parameters=[])
 
 
-def test_invalid_runner_override_is_rejected(monkeypatch):
+def test_invalid_runner_override_is_rejected(monkeypatch, caplog):
     monkeypatch.setenv("ARES_SIM_RUNNER", "nonsense")
-    with pytest.raises(ValueError, match="ARES_SIM_RUNNER"):
+    with pytest.raises(ValueError):
         SimulationRunner.load()
+    assert "ARES_SIM_RUNNER='nonsense' is invalid" in caplog.text
 
 
 def test_cached_library_path_depends_on_source_and_header(monkeypatch, tmp_path):
@@ -415,7 +416,7 @@ def test_cached_library_path_depends_on_source_and_header(monkeypatch, tmp_path)
     assert path_v2 != path_v3
 
 
-def test_missing_interface_header_falls_back_or_raises(monkeypatch, tmp_path):
+def test_missing_interface_header_falls_back_or_raises(monkeypatch, tmp_path, caplog):
     source = tmp_path / "sim_interface.c"
     header = tmp_path / "sim_interface.h"
     source.write_text("")
@@ -426,8 +427,10 @@ def test_missing_interface_header_falls_back_or_raises(monkeypatch, tmp_path):
     assert SimulationRunner.load() is None
 
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
-    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+    with pytest.raises(RuntimeError):
         SimulationRunner.load()
+    assert "requires the C simulation runner" in caplog.text
+    assert "sim_interface.h" in caplog.text
 
 
 def test_compile_handles_timeout(monkeypatch, tmp_path):
@@ -465,7 +468,7 @@ def test_auto_falls_back_on_cache_path_error(monkeypatch, tmp_path):
     assert SimulationRunner.load() is None
 
 
-def test_forced_runner_raises_on_cache_path_error(monkeypatch, tmp_path):
+def test_forced_runner_raises_on_cache_path_error(monkeypatch, tmp_path, caplog):
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
     monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
 
@@ -475,8 +478,10 @@ def test_forced_runner_raises_on_cache_path_error(monkeypatch, tmp_path):
     monkeypatch.setattr(
         SimulationRunner, "_cached_library_path", classmethod(raise_oserror)
     )
-    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+    with pytest.raises(RuntimeError):
         SimulationRunner.load()
+    assert "requires the C simulation runner" in caplog.text
+    assert "could not be built" in caplog.text
 
 
 def test_runner_accepts_missing_progress_callback(
@@ -496,7 +501,7 @@ def test_runner_accepts_missing_progress_callback(
 
 @pytest.mark.parametrize("sim_steps, functions", [(0, [lambda: None]), (3, [])])
 def test_runner_raises_for_invalid_arguments(
-    monkeypatch, tmp_path, built_sim_unit, sim_steps, functions
+    monkeypatch, tmp_path, built_sim_unit, sim_steps, functions, caplog
 ):
     """The C runner rejects empty work; the failure must surface as RuntimeError."""
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
@@ -505,8 +510,9 @@ def test_runner_raises_for_invalid_arguments(
     assert runner is not None
     c_functions = [GFUNCTYPE(function) for function in functions]
 
-    with pytest.raises(RuntimeError, match="status 1"):
+    with pytest.raises(RuntimeError):
         runner.run(functions=c_functions, sim_steps=sim_steps, inputs=[], outputs=[])
+    assert "C simulation runner failed with status 1." in caplog.text
 
 
 class _RecordingProgress:
@@ -618,15 +624,19 @@ def test_missing_compiler_falls_back_to_python_runner(
     }
 
 
-def test_forced_runner_without_compiler_raises(monkeypatch, tmp_path, built_sim_unit):
+def test_forced_runner_without_compiler_raises(
+    monkeypatch, tmp_path, built_sim_unit, caplog
+):
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
     monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: None))
 
-    with pytest.raises(RuntimeError, match="requires the C simulation runner"):
+    with pytest.raises(RuntimeError):
         SimUnit(
             file_path=built_sim_unit, dd_path=built_sim_unit.with_suffix(".dd.json")
         )
+    assert "requires the C simulation runner" in caplog.text
+    assert "could not be built" in caplog.text
 
 
 @pytest.mark.skipif(

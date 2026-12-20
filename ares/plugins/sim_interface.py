@@ -267,10 +267,11 @@ class SimulationRunner:
         """
         override = os.environ.get(OVERRIDE_ENV, "").strip().lower()
         if override not in ("", "python", "crunner", "auto"):
-            raise ValueError(
+            logger.error(
                 f"{OVERRIDE_ENV}={override!r} is invalid; expected 'python', "
-                "'crunner', 'auto'."
+                "'crunner', 'auto'.",
             )
+            raise ValueError
         force_python = override == "python"
         force_crunner = override == "crunner"
 
@@ -286,10 +287,11 @@ class SimulationRunner:
         if missing_paths:
             missing = ", ".join(f"'{path}'" for path in missing_paths)
             if force_crunner:
-                raise RuntimeError(
+                logger.error(
                     f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
-                    f"but {missing} is missing."
+                    f"but {missing} is missing.",
                 )
+                raise RuntimeError
             logger.debug(
                 f"sim_interface source files not found ({missing}): using the Python loop.",
             )
@@ -310,10 +312,11 @@ class SimulationRunner:
 
         if runner is None:
             if force_crunner:
-                raise RuntimeError(
+                logger.error(
                     f"ARES_SIM_RUNNER={override} requires the C simulation runner, "
-                    f"but it could not be built from '{cls._source_path()}'."
-                ) from error
+                    f"but it could not be built from '{cls._source_path()}'.",
+                )
+                raise RuntimeError from error
             if error is not None:
                 logger.warning(
                     f"C simulation runner unavailable ({error}); falling back to the Python loop.",
@@ -368,7 +371,8 @@ class SimulationRunner:
             c_progress_cb,
         )
         if status != 0:
-            raise RuntimeError(f"C simulation runner failed with status {status}.")
+            logger.error(f"C simulation runner failed with status {status}.")
+            raise RuntimeError
 
     @staticmethod
     def _library_suffix() -> str:
