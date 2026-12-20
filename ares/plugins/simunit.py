@@ -78,6 +78,19 @@ class DataTypeMapping(NamedTuple):
     np_dtype: type[np.generic]
 
 
+class _MappingResolution(NamedTuple):
+    """Outcome of resolving a DD element against the provided source elements.
+
+    Args:
+        kind (Literal["source", "constant"]): Whether the element comes from the source
+            (original name or string alias) or is a constant alternative.
+        value (Any): The source element for 'source', the constant for 'constant'.
+    """
+
+    kind: Literal["source", "constant"]
+    value: Any
+
+
 @dataclass(frozen=True)
 class MappedSignals:
     """Signals mapped onto the Data Dictionary and the labels that are static.
@@ -693,6 +706,51 @@ class SimUnit:
             result_dict[item.label] = item
         return result_dict
 
+    @staticmethod
+    def _resolve_mapping(
+        dd_element_name: str,
+        mapping_alternatives: list[Any],
+        source_dict: Mapping[str, AresBaseType],
+        element_kind: Literal["signal", "parameter"],
+        source_kind: str,
+    ) -> _MappingResolution | None:
+        """Selects what a DD element is mapped to: a source element or a constant.
+
+        The lookup order is the original name, then the 'mapping_alternatives' in the
+        given order. A string alternative is an alias that is only used if it exists in
+        the source; any other alternative is a constant and always matches.
+
+        Args:
+            dd_element_name (str): Name of the DD element to map.
+            mapping_alternatives (list[Any]): Alternatives declared in the DD.
+            source_dict (Mapping[str, AresBaseType]): Provided elements keyed by label.
+            element_kind (Literal["signal", "parameter"]): Used for log messages.
+            source_kind (str): Name of the source used for log messages.
+
+        Returns:
+            _MappingResolution | None: The selected source element or constant, or
+                `None` if nothing matches.
+        """
+        if dd_element_name in source_dict:
+            logger.debug(
+                f"Data dictionary {element_kind} '{dd_element_name}' could be mapped to the original {element_kind} in {source_kind}.",
+            )
+            return _MappingResolution("source", source_dict[dd_element_name])
+
+        for alternative_value in mapping_alternatives:
+            if isinstance(alternative_value, str):
+                if alternative_value in source_dict:
+                    logger.info(
+                        f"Data dictionary {element_kind} '{dd_element_name}' has been mapped to alternative '{alternative_value}' from {source_kind}.",
+                    )
+                    return _MappingResolution("source", source_dict[alternative_value])
+            else:
+                logger.info(
+                    f"Data dictionary {element_kind} '{dd_element_name}' has been mapped to constant value {alternative_value}.",
+                )
+                return _MappingResolution("constant", alternative_value)
+        return None
+
     @typechecked
     def _map_sim_input_data(
         self,
@@ -724,82 +782,56 @@ class SimUnit:
 
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
             try:
-                mapped = False
-
                 if dd_element_value.type not in ["in", "inout"]:
                     continue
 
-                if dd_element_name in data_dict:
-                    mapped_data_dict[dd_element_name] = data_dict[dd_element_name]
+                resolution = self._resolve_mapping(
+                    dd_element_name=dd_element_name,
+                    mapping_alternatives=dd_element_value.mapping_alternatives,
+                    source_dict=data_dict,
+                    element_kind="signal",
+                    source_kind="data source",
+                )
+
+                if resolution is not None and resolution.kind == "source":
+                    mapped_data_dict[dd_element_name] = resolution.value
+                    continue
+
+                if resolution is None and dd_element_value.type == "inout":
                     logger.debug(
-                        f"Data dictionary signal '{dd_element_name}' could be mapped to the original signal in data source.",
+                        f"Data dictionary inout signal '{dd_element_name}' has no "
+                        "input mapping; leaving its value to the simulation unit.",
                     )
                     continue
 
-                if dd_element_value.mapping_alternatives:
-                    for alternative_value in dd_element_value.mapping_alternatives:
-                        if isinstance(alternative_value, str):
-                            if alternative_value in data_dict:
-                                mapped_data_dict[dd_element_name] = data_dict[
-                                    alternative_value
-                                ]
-                                logger.info(
-                                    f"Data dictionary signal '{dd_element_name}' has been mapped to alternative '{alternative_value}' from data source.",
-                                )
-                                mapped = True
-                                break
-                        else:
-                            size = dd_element_value.size
-                            np_dtype = self.DATATYPES[
-                                dd_element_value.datatype
-                            ].np_dtype
-                            static_value = np.full(
-                                (time_steps, *size), alternative_value, dtype=np_dtype
-                            )
-
-                            mapped_data_dict[dd_element_name] = AresSignal(
-                                label=dd_element_name,
-                                value=static_value,
-                                timestamps=timestamps,
-                                description=f"Static value as alternative: {alternative_value}",
-                            )
-                            if dd_element_value.type == "in":
-                                static_labels.add(dd_element_name)
-                            logger.info(
-                                f"Data dictionary signal '{dd_element_name}' has been mapped to constant value {alternative_value}.",
-                            )
-                            mapped = True
-                            break
-
-                if not mapped:
-                    if dd_element_value.type == "inout":
-                        logger.debug(
-                            f"Data dictionary inout signal '{dd_element_name}' has no "
-                            "input mapping; leaving its value to the simulation unit.",
-                        )
-                        continue
-                    default_init_value = 0
-                    size = dd_element_value.size
-                    np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
-                    default_value = np.full(
-                        (time_steps, *size), default_init_value, dtype=np_dtype
-                    )
-
-                    mapped_data_dict[dd_element_name] = AresSignal(
-                        label=dd_element_name,
-                        value=default_value,
-                        timestamps=timestamps,
-                        description=f"Default value: {default_init_value}",
-                    )
-                    if dd_element_value.type == "in":
-                        static_labels.add(dd_element_name)
+                # constants and defaults are identical for every time step
+                if resolution is None:
+                    constant_value = 0
+                    description = f"Default value: {constant_value}"
                     logger.warning(
                         f"Data dictionary signal '{dd_element_name}' could not be mapped. Default constant value 0 has been assigned.",
                     )
+                else:
+                    constant_value = resolution.value
+                    description = f"Static value as alternative: {constant_value}"
+
+                np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
+                mapped_data_dict[dd_element_name] = AresSignal(
+                    label=dd_element_name,
+                    value=np.full(
+                        (time_steps, *dd_element_value.size),
+                        constant_value,
+                        dtype=np_dtype,
+                    ),
+                    timestamps=timestamps,
+                    description=description,
+                )
+                if dd_element_value.type == "in":
+                    static_labels.add(dd_element_name)
 
             except (KeyError, TypeError, ValueError) as e:
                 raise ValueError(
-                    f"Mapping simulation input '{dd_element_name}' failed: {e}"
+                    f"Mapping simulation signal '{dd_element_name}' failed: {e}"
                 ) from e
 
         logger.debug(
@@ -829,48 +861,29 @@ class SimUnit:
 
         for dd_element_name, dd_element_value in (self._dd.parameters or {}).items():
             try:
-                mapped = False
+                resolution = self._resolve_mapping(
+                    dd_element_name=dd_element_name,
+                    mapping_alternatives=dd_element_value.mapping_alternatives,
+                    source_dict=parameter_dict,
+                    element_kind="parameter",
+                    source_kind="parameter source",
+                )
 
-                if dd_element_name in parameter_dict:
-                    mapped_parameter_dict[dd_element_name] = parameter_dict[
-                        dd_element_name
-                    ]
-                    logger.debug(
-                        f"Data dictionary parameter '{dd_element_name}' could be mapped to the original parameter in parameter source.",
-                    )
-                    continue
-
-                if dd_element_value.mapping_alternatives:
-                    for alternative_value in dd_element_value.mapping_alternatives:
-                        if isinstance(alternative_value, str):
-                            if alternative_value in parameter_dict:
-                                mapped_parameter_dict[dd_element_name] = parameter_dict[
-                                    alternative_value
-                                ]
-                                logger.info(
-                                    f"Data dictionary parameter '{dd_element_name}' has been mapped to alternative '{alternative_value}' from parameter source.",
-                                )
-                                mapped = True
-                                break
-                        else:
-                            np_dtype = self.DATATYPES[
-                                dd_element_value.datatype
-                            ].np_dtype
-                            mapped_parameter_dict[dd_element_name] = AresParameter(
-                                label=dd_element_name,
-                                value=np.array(alternative_value, dtype=np_dtype),
-                                description=f"Static value: {alternative_value}",
-                            )
-                            logger.info(
-                                f"Data dictionary parameter '{dd_element_name}' has been mapped to constant value {alternative_value}.",
-                            )
-                            mapped = True
-                            break
-
-                if not mapped:
+                if resolution is None:
                     logger.warning(
                         f"Data dictionary parameter '{dd_element_name}' could not be mapped. "
                         "No value is written, the simulation unit keeps its initial value.",
+                    )
+                elif resolution.kind == "source":
+                    mapped_parameter_dict[dd_element_name] = resolution.value
+                else:
+                    np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
+                    mapped_parameter_dict[dd_element_name] = AresParameter(
+                        label=dd_element_name,
+                        value=np.full(
+                            dd_element_value.size, resolution.value, dtype=np_dtype
+                        ),
+                        description=f"Static value: {resolution.value}",
                     )
 
             except (KeyError, TypeError, ValueError) as e:

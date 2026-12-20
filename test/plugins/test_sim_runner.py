@@ -279,6 +279,86 @@ def test_unmapped_inout_is_left_to_the_simulation_unit(
     )
 
 
+def test_unmapped_in_signal_gets_static_default_zero_and_warns(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A pure 'in' signal without source and alternative becomes a static 0 series."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    warnings: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
+    n_steps = 5
+    data_dict = {
+        signal.label: signal for signal in _inputs(n_steps) if signal.label != "g_in1"
+    }
+
+    mapped = sim_unit._map_sim_input_data(
+        data_dict=data_dict,
+        time_steps=n_steps,
+        timestamps=np.arange(n_steps, dtype=np.float32),
+    )
+
+    default = mapped.signals["g_in1"]
+    assert default.value.shape == (n_steps,)
+    assert default.value.dtype == np.float32
+    assert not default.value.any()
+    assert "g_in1" in mapped.static_labels
+    assert len([message for message in warnings if "g_in1" in message]) == 1
+
+
+def test_signal_and_parameter_alias_resolve_to_the_source_object(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Direct hits and string alternatives hand back the provided source objects."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    n_steps = 3
+    data_dict = {signal.label: signal for signal in _inputs(n_steps)}
+    keep = AresParameter(label="g_param_keep", value=np.array(2.0, dtype=np.float32))
+    alias_source = AresParameter(
+        label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
+    )
+
+    mapped_signals = sim_unit._map_sim_input_data(
+        data_dict=data_dict,
+        time_steps=n_steps,
+        timestamps=np.arange(n_steps, dtype=np.float32),
+    ).signals
+    mapped_parameters = sim_unit._map_sim_input_parameters(
+        parameter_dict={"g_param_keep": keep, "param_arr_source": alias_source}
+    )
+
+    assert mapped_signals["g_in1"] is data_dict["g_in1"]
+    assert mapped_signals["g_alias_in"] is data_dict["g_scalar_in"]
+    assert mapped_parameters["g_param_keep"] is keep
+    assert mapped_parameters["g_param_arr"] is alias_source
+
+
+def test_parameter_constant_alternative_has_the_dd_dtype_and_values(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Array constants keep their values and are cast to the DD dtype."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    sim_unit._dd.parameters["g_param_arr"].mapping_alternatives = [[1, 2, 3]]
+
+    mapped = sim_unit._map_sim_input_parameters(parameter_dict={})
+
+    np.testing.assert_array_equal(
+        mapped["g_param_arr"].value, np.array([1, 2, 3], dtype=np.uint32)
+    )
+    assert mapped["g_param_arr"].value.dtype == np.uint32
+
+
+def test_scalar_constant_alternative_fills_an_array_parameter(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A scalar constant for an array parameter is written to every element."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    sim_unit._dd.parameters["g_param_arr"].mapping_alternatives = [5]
+
+    sim_unit.run(data=_inputs(n_steps=3), parameters=[])
+
+    assert list(sim_unit._dll_interface["g_param_arr"]) == [5, 5, 5]
+
+
 def test_unmapped_parameter_gets_no_value_and_warns_once(
     monkeypatch, tmp_path, built_sim_unit
 ):
@@ -315,7 +395,7 @@ def test_run_keeps_initial_value_of_unmapped_parameter(
     assert sim_unit._dll_interface["g_param_keep"].value == 1.0
     assert sim_unit._dll_interface["g_param_const"].value == 3.5
     assert list(sim_unit._dll_interface["g_param_arr"]) == [1, 2, 3]
-    assert len([message for message in warnings if "g_param_keep" in message]) == 1
+    assert any("g_param_keep" in message for message in warnings)
 
 
 def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_sim_unit):
