@@ -211,13 +211,13 @@ class SimulationRunner:
         """
         compiler = cls._get_compiler()
         if compiler is None:
+            tried_compilers = ", ".join(
+                [os.environ.get(COMPILER_ENV)] + list(COMPILER_CANDIDATES)
+                if os.environ.get(COMPILER_ENV)
+                else COMPILER_CANDIDATES
+            )
             logger.debug(
-                "No C compiler found to build the simulation runner (tried %s).",
-                ", ".join(
-                    [os.environ.get(COMPILER_ENV)] + list(COMPILER_CANDIDATES)
-                    if os.environ.get(COMPILER_ENV)
-                    else COMPILER_CANDIDATES
-                ),
+                f"No C compiler found to build the simulation runner (tried {tried_compilers}).",
             )
             return False
 
@@ -242,14 +242,12 @@ class SimulationRunner:
             details = ""
             if isinstance(e, subprocess.CalledProcessError) and e.stderr:
                 details = f" Compiler output: {e.stderr.strip()}"
-            logger.warning("Compiling the simulation runner failed: %s%s", e, details)
+            logger.warning(f"Compiling the simulation runner failed: {e}{details}")
             try:
                 tmp_path.unlink(missing_ok=True)
             except OSError as cleanup_error:
                 logger.debug(
-                    "Cleaning up temporary runner file '%s' failed: %s",
-                    tmp_path,
-                    cleanup_error,
+                    f"Cleaning up temporary runner file '{tmp_path}' failed: {cleanup_error}",
                 )
             return False
         return True
@@ -293,8 +291,7 @@ class SimulationRunner:
                     f"but {missing} is missing."
                 )
             logger.debug(
-                "sim_interface source files not found (%s): using the Python loop.",
-                missing,
+                f"sim_interface source files not found ({missing}): using the Python loop.",
             )
             return None
 
@@ -319,8 +316,7 @@ class SimulationRunner:
                 ) from error
             if error is not None:
                 logger.warning(
-                    "C simulation runner unavailable (%s); falling back to the Python loop.",
-                    error,
+                    f"C simulation runner unavailable ({error}); falling back to the Python loop.",
                 )
             else:
                 logger.warning(
@@ -328,7 +324,7 @@ class SimulationRunner:
                 )
             return None
 
-        logger.info("C simulation runner loaded from '%s'.", cached)
+        logger.info(f"C simulation runner loaded from '{cached}'.")
         return runner
 
     def run(
