@@ -34,12 +34,23 @@ limitations under the License:
 import os
 from pathlib import Path
 
+from ares.utils.decorators import error_msg
+from ares.utils.logger import create_logger
+from ares.utils.typechecked_dev import typechecked_dev as typechecked
+
 # environment variable to override the cache directory
 CACHE_ENV = "ARES_CACHE"
 # filename prefix of cached simulation runner libraries
 SIM_RUNNER_LIBRARY_PREFIX = "sim_interface-"
 
+logger = create_logger(name=__name__)
 
+
+@error_msg(
+    exception_msg="Failed to resolve ARES cache using ARES_CACHE, LOCALAPPDATA, or XDG_CACHE_HOME.",
+    log=logger,
+)
+@typechecked
 def ares_cache_dir() -> Path:
     """Resolve the ARES user cache directory.
 
@@ -51,6 +62,7 @@ def ares_cache_dir() -> Path:
     override = os.environ.get(CACHE_ENV)
     if override:
         return Path(override).expanduser()
+
     if os.name == "nt":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:

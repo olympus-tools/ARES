@@ -481,6 +481,7 @@ class SimUnit:
                     timestamps=timestamps,
                 )
                 if self._sim_runner is not None:
+                    logger.info("Simulation variant c-runner is active.")
                     self._run_c_runner(
                         sim_result=sim_result,
                         mapped_data_dict=mapped_data_dict,
@@ -490,6 +491,7 @@ class SimUnit:
                         static_labels=mapped_data.static_labels,
                     )
                 else:
+                    logger.info("Simulation variant default python loop is active.")
                     self._run_python_runner(
                         sim_result=sim_result,
                         mapped_data_dict=mapped_data_dict,

@@ -184,6 +184,25 @@ def test_runner_and_python_loop_are_equivalent(monkeypatch, tmp_path, built_sim_
         np.testing.assert_array_equal(python_value, runner_result[label])
 
 
+@pytest.mark.parametrize(
+    ("force", "runner_name"),
+    [
+        ("python", "Simulation variant default python loop is active."),
+        ("crunner", "Simulation variant c-runner is active."),
+    ],
+)
+def test_run_logs_selected_runner(
+    monkeypatch, tmp_path, built_sim_unit, force, runner_name
+):
+    """The log identifies the runner actually used for the simulation."""
+    messages: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "info", messages.append)
+
+    _run(monkeypatch, tmp_path, built_sim_unit, force=force)
+
+    assert any(runner_name in message for message in messages)
+
+
 def test_signal_list_buffer_keeps_buffers_alive():
     """SignalListBuffer must keep the numpy buffers its C pointers reference."""
     buffer = np.arange(4, dtype=np.float32)
