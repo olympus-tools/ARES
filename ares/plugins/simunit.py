@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
-from typing import Any, ClassVar, Literal, TypeVar
+from typing import Any, ClassVar, Literal, NamedTuple, TypeVar
 
 import numpy as np
 from pydantic import ValidationError
@@ -66,7 +66,19 @@ logger = create_logger(name=__name__)
 AresBaseType = TypeVar("AresBaseType", AresSignal, AresParameter)
 
 
-@dataclass
+class DataTypeMapping(NamedTuple):
+    """C type and NumPy dtype that represent one Data Dictionary datatype.
+
+    Args:
+        ctype (type): ctypes type used to access the simulation unit global.
+        np_dtype (type[np.generic]): NumPy dtype used for ARES signal/parameter values.
+    """
+
+    ctype: type
+    np_dtype: type[np.generic]
+
+
+@dataclass(frozen=True)
 class MappedSignals:
     """Signals mapped onto the Data Dictionary and the labels that are static.
 
@@ -82,7 +94,9 @@ class MappedSignals:
 
 class _StepProgress:
     """Tracks progress-bar updates and 10% log messages for both run paths.
-    Should only available inside 'simunit.py'."""
+
+    Only meant to be used inside 'simunit.py'.
+    """
 
     def __init__(
         self,
@@ -136,7 +150,8 @@ class _StepProgress:
 
     def _report(self, step_idx: int):
         """Logs a 10% boundary message when the step index reaches one.
-         Necessary to report progress back from processes outside of ares (e.g. c-simulation).
+
+        Necessary to report progress back from processes outside of ares (e.g. c-simulation).
 
         Args:
             step_idx (int): Zero-based index of the step that just completed.
@@ -163,18 +178,18 @@ class SimUnit:
     and provides methods to run the simulation over a sequence of time steps.
     """
 
-    DATATYPES: ClassVar[dict[str, list[Any]]] = {
-        "float": [ctypes.c_float, np.float32],
-        "double": [ctypes.c_double, np.float64],
-        "bool": [ctypes.c_bool, np.bool_],
-        "int8": [ctypes.c_int8, np.int8],
-        "int16": [ctypes.c_int16, np.int16],
-        "int32": [ctypes.c_int32, np.int32],
-        "int64": [ctypes.c_int64, np.int64],
-        "uint8": [ctypes.c_uint8, np.uint8],
-        "uint16": [ctypes.c_uint16, np.uint16],
-        "uint32": [ctypes.c_uint32, np.uint32],
-        "uint64": [ctypes.c_uint64, np.uint64],
+    DATATYPES: ClassVar[dict[str, DataTypeMapping]] = {
+        "float": DataTypeMapping(ctypes.c_float, np.float32),
+        "double": DataTypeMapping(ctypes.c_double, np.float64),
+        "bool": DataTypeMapping(ctypes.c_bool, np.bool_),
+        "int8": DataTypeMapping(ctypes.c_int8, np.int8),
+        "int16": DataTypeMapping(ctypes.c_int16, np.int16),
+        "int32": DataTypeMapping(ctypes.c_int32, np.int32),
+        "int64": DataTypeMapping(ctypes.c_int64, np.int64),
+        "uint8": DataTypeMapping(ctypes.c_uint8, np.uint8),
+        "uint16": DataTypeMapping(ctypes.c_uint16, np.uint16),
+        "uint32": DataTypeMapping(ctypes.c_uint32, np.uint32),
+        "uint64": DataTypeMapping(ctypes.c_uint64, np.uint64),
     }
 
     @typechecked
@@ -291,7 +306,7 @@ class SimUnit:
             try:
                 datatype = dd_element_value.datatype
                 size = dd_element_value.size
-                ctypes_type = SimUnit.DATATYPES[datatype][0]
+                ctypes_type = SimUnit.DATATYPES[datatype].ctype
 
                 for dimension in reversed(size):
                     ctypes_type *= dimension
@@ -380,10 +395,9 @@ class SimUnit:
     ) -> list[AresSignal] | None:
         """Executes the main simulation function over multiple time steps.
 
-        It processes input data, writes it to the C interface, calls the simulation
-        function for each time step, and reads the output back as AresSignal objects.
-        It processes input data, writes it to the C interface, does a consistency check
-        and calls the simulations function for each time step
+        It processes input data, writes it to the C interface, does a consistency check,
+        calls the simulation function for each time step and reads the output back as
+        AresSignal objects. The stepping is done by one of two runners:
         - c-runner:         data handling is done in C (fast, compiler is mandatory)
         - python-runner:    data handling is done in python (slower, compiler not mandatory)
 
@@ -395,7 +409,7 @@ class SimUnit:
 
         Returns:
             list[AresSignal] | None: List of AresSignal objects containing output signals for all
-                time steps, or `None` if an error occurs during the simulation.
+                time steps.
         """
         logger.info("Starting ares simulation...")
 
@@ -452,7 +466,7 @@ class SimUnit:
         ]
         for signal in output_signals:
             size = self._dd.signals[signal].size
-            np_dtype = self.DATATYPES[self._dd.signals[signal].datatype][1]
+            np_dtype = self.DATATYPES[self._dd.signals[signal].datatype].np_dtype
             value = np.empty((time_steps, *size), dtype=np_dtype)
             sim_result[signal] = AresSignal(
                 label=signal,
@@ -562,7 +576,9 @@ class SimUnit:
                 continue
             if dd_element_value.type not in ["in", "inout"]:
                 continue
-            expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
+            expected_dtype = np.dtype(
+                self.DATATYPES[dd_element_value.datatype].np_dtype
+            )
             value = np.ascontiguousarray(
                 mapped_data_dict[dd_element_name].value, dtype=expected_dtype
             )
@@ -645,7 +661,7 @@ class SimUnit:
         if not value.flags["C_CONTIGUOUS"]:
             raise ValueError()
 
-        expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype][1])
+        expected_dtype = np.dtype(self.DATATYPES[dd_element_value.datatype].np_dtype)
         if value.dtype != expected_dtype:
             raise TypeError()
 
@@ -720,7 +736,6 @@ class SimUnit:
                     logger.debug(
                         f"Data dictionary signal '{dd_element_name}' could be mapped to the original signal in data source.",
                     )
-                    mapped = True
                     continue
 
                 if dd_element_value.mapping_alternatives:
@@ -737,7 +752,9 @@ class SimUnit:
                                 break
                         else:
                             size = dd_element_value.size
-                            np_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                            np_dtype = self.DATATYPES[
+                                dd_element_value.datatype
+                            ].np_dtype
                             static_value = np.full(
                                 (time_steps, *size), alternative_value, dtype=np_dtype
                             )
@@ -765,7 +782,7 @@ class SimUnit:
                         continue
                     default_init_value = 0
                     size = dd_element_value.size
-                    np_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                    np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
                     default_value = np.full(
                         (time_steps, *size), default_init_value, dtype=np_dtype
                     )
@@ -774,7 +791,7 @@ class SimUnit:
                         label=dd_element_name,
                         value=default_value,
                         timestamps=timestamps,
-                        description=f"Static value as alternative: {default_value}",
+                        description=f"Default value: {default_init_value}",
                     )
                     if dd_element_value.type == "in":
                         static_labels.add(dd_element_name)
@@ -820,9 +837,8 @@ class SimUnit:
                         dd_element_name
                     ]
                     logger.debug(
-                        f"Data dictionary parameter '{dd_element_name}' could be mapped to the original parameter in parameter sourcee.",
+                        f"Data dictionary parameter '{dd_element_name}' could be mapped to the original parameter in parameter source.",
                     )
-                    mapped = True
                     continue
 
                 if dd_element_value.mapping_alternatives:
@@ -838,7 +854,9 @@ class SimUnit:
                                 mapped = True
                                 break
                         else:
-                            np_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                            np_dtype = self.DATATYPES[
+                                dd_element_value.datatype
+                            ].np_dtype
                             mapped_parameter_dict[dd_element_name] = AresParameter(
                                 label=dd_element_name,
                                 value=np.array(alternative_value, dtype=np_dtype),
@@ -853,7 +871,7 @@ class SimUnit:
                 if not mapped:
                     size = dd_element_value.size
 
-                    np_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                    np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
                     mapped_parameter_dict[dd_element_name] = AresParameter(
                         label=dd_element_name,
                         value=np.zeros(size, dtype=np_dtype),
@@ -980,7 +998,7 @@ class SimUnit:
                 if dd_element_name not in sim_input:
                     continue
                 source_element = sim_input[dd_element_name]
-                target_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                target_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
                 if aliased_ids[id(source_element)] > 1:
                     typed_element = copy.copy(source_element)
                     typed_element.dtype_cast(target_dtype)
@@ -994,14 +1012,14 @@ class SimUnit:
         return sim_input
 
     @typechecked
-    def _read_dll_interface(self) -> dict[str, Any] | None:
+    def _read_dll_interface(self) -> dict[str, Any]:
         """Reads the current values of the global C variables from the shared library.
 
         It only reads from variables marked as `'out'` or `'inout'` in the Data Dictionary.
 
         Returns:
-            dict[str, Any] | None: A dictionary where keys are the variable names and values are their current
-                values read from the C library for the current time step. Returns `None` if an error occurs.
+            dict[str, Any]: A dictionary where keys are the variable names and values are their current
+                values read from the C library for the current time step.
         """
         step_result: dict[str, Any] = {}
         for dd_element_name, dd_element_value in (self._dd.signals or {}).items():
@@ -1011,7 +1029,7 @@ class SimUnit:
 
                 sim_var = self._dll_interface[dd_element_name]
                 size = dd_element_value.size
-                np_dtype = self.DATATYPES[dd_element_value.datatype][1]
+                np_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
 
                 if not size:
                     step_result[dd_element_name] = np.array(
