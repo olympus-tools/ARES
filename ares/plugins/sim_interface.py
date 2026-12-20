@@ -288,7 +288,9 @@ class SimulationRunner:
         force_crunner = override == "crunner"
 
         if force_python:
-            logger.debug("ARES_SIM_RUNNER=python: using the Python loop.")
+            logger.info(
+                "Force activation of python loop variant via environment variable ARES_SIM_RUNNER==python"
+            )
             return None
 
         missing_paths = [
@@ -304,8 +306,8 @@ class SimulationRunner:
                     f"but {missing} is missing.",
                 )
                 raise RuntimeError
-            logger.debug(
-                f"sim_interface source files not found ({missing}): using the Python loop.",
+            logger.info(
+                f"sim_interface source files not found ({missing}): using the default python loop variant.",
             )
             return None
 
