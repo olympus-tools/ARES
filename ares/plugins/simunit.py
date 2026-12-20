@@ -105,9 +105,9 @@ class _StepProgress:
                                     a single zero when no input data was provided.
         """
         self._progress = progress
+        self._time_steps = time_steps
         self._indices = [int(i * (time_steps - 1) / 10 + 0.5) for i in range(11)]
         self._step = 0
-        self._last_step_idx = -1
         self._completed = 0
         self._timestamps = timestamps
         self._time_real_start = time.perf_counter()
@@ -115,9 +115,7 @@ class _StepProgress:
 
     def advance(self):
         """Advances the progress bar by one step and reports 10% boundaries."""
-        self._completed += 1
-        self._progress.advance(1)
-        self._report(self._completed - 1)
+        self.advance_to(self._completed)
 
     def advance_to(self, step_idx: int):
         """Advances the progress bar up to 'step_idx'.
@@ -125,21 +123,22 @@ class _StepProgress:
         Args:
             step_idx (int): Zero-based index of the step that just completed.
         """
-        steps = step_idx - self._last_step_idx
-        self._last_step_idx = step_idx
-        self._completed += steps
-        self._progress.advance(steps)
+        self._advance(step_idx + 1 - self._completed)
         self._report(step_idx)
 
-    def finish(self, time_steps: int):
-        """Completes the progress bar when the native runner skipped callbacks.
+    def finish(self):
+        """Completes the progress bar when the native runner skipped callbacks."""
+        self._advance(self._time_steps - self._completed)
+
+    def _advance(self, steps: int):
+        """Moves the progress bar forward; non-positive amounts are ignored.
 
         Args:
-            time_steps (int): Total number of simulation steps.
+            steps (int): Number of steps to add to the completed count.
         """
-        remaining = time_steps - self._completed
-        if remaining > 0:
-            self._progress.advance(remaining)
+        if steps > 0:
+            self._completed += steps
+            self._progress.advance(steps)
 
     def _report(self, step_idx: int):
         """Logs a 10% boundary message when the step index reaches one.
@@ -615,9 +614,9 @@ class SimUnit:
             outputs=outputs,
             progress_cb=PROGRESS_CB(callback),
         )
-        progress.finish(time_steps)
         if status != 0:
             raise RuntimeError(f"C simulation runner failed with status {status}.")
+        progress.finish()
 
     @typechecked
     def _build_binding(

@@ -34,6 +34,7 @@ limitations under the License:
 import gc
 import json
 import os
+import re
 import subprocess
 import time
 import weakref
@@ -43,13 +44,15 @@ import numpy as np
 import pytest
 
 from ares.interface.data.ares_signal import AresSignal
+from ares.plugins import simunit as simunit_module
 from ares.plugins.sim_interface import (
     GFUNCTYPE,
+    PROGRESS_CB,
     SignalBinding,
     SignalListBuffer,
     SimulationRunner,
 )
-from ares.plugins.simunit import SimUnit
+from ares.plugins.simunit import SimUnit, _StepProgress
 
 C_SIM_UNIT = r"""
 #include <stdint.h>
@@ -472,6 +475,99 @@ def test_runner_accepts_missing_progress_callback(
 
     assert status == 0
     assert invoked == [True]
+
+
+class _RecordingProgress:
+    """Stands in for AresProgress and records every advance amount."""
+
+    def __init__(self):
+        self.amounts: list[int] = []
+
+    def advance(self, amount: int = 1):
+        self.amounts.append(amount)
+
+
+def _step_progress(
+    monkeypatch, n_steps: int
+) -> tuple[_StepProgress, _RecordingProgress, list[int]]:
+    """Builds a _StepProgress and collects the logged percentages."""
+    percentages: list[int] = []
+
+    def record(message: str):
+        match = re.search(r"Simulation progress: (\d+)%", message)
+        if match:
+            percentages.append(int(match.group(1)))
+
+    monkeypatch.setattr(simunit_module.logger, "info", record)
+    recording = _RecordingProgress()
+    step_progress = _StepProgress(
+        progress=recording,
+        time_steps=n_steps,
+        timestamps=np.arange(n_steps, dtype=np.float32),
+    )
+    return step_progress, recording, percentages
+
+
+def _c_runner_callback_steps(monkeypatch, tmp_path: Path, n_steps: int) -> list[int]:
+    """Returns the step indices at which the real C runner fires its callback."""
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    runner = SimulationRunner.load()
+    assert runner is not None
+    steps: list[int] = []
+    progress_cb = PROGRESS_CB(steps.append)
+    functions = (GFUNCTYPE * 1)(GFUNCTYPE(lambda: None))
+
+    status = runner.run(
+        functions=functions,
+        num_functions=1,
+        sim_steps=n_steps,
+        inputs=SignalListBuffer([]),
+        outputs=SignalListBuffer([]),
+        progress_cb=progress_cb,
+    )
+
+    assert status == 0
+    return steps
+
+
+def test_step_progress_python_path_completes_bar_and_logs_every_tenth(monkeypatch):
+    step_progress, recording, percentages = _step_progress(monkeypatch, 25)
+
+    for _ in range(25):
+        step_progress.advance()
+
+    assert sum(recording.amounts) == 25
+    assert percentages == list(range(0, 101, 10))
+
+
+@pytest.mark.parametrize("n_steps", [1, 3, 11, 25, 1000])
+def test_step_progress_c_callbacks_match_python_path(
+    monkeypatch, tmp_path, built_sim_unit, n_steps
+):
+    """Both run paths must advance and log identically (guards the C boundary mirror)."""
+    python_progress, python_recording, python_percentages = _step_progress(
+        monkeypatch, n_steps
+    )
+    for _ in range(n_steps):
+        python_progress.advance()
+
+    c_progress, c_recording, c_percentages = _step_progress(monkeypatch, n_steps)
+    for step_idx in _c_runner_callback_steps(monkeypatch, tmp_path, n_steps):
+        c_progress.advance_to(step_idx)
+
+    assert sum(c_recording.amounts) == sum(python_recording.amounts) == n_steps
+    assert c_percentages == python_percentages
+
+
+def test_step_progress_finish_fills_only_the_remainder(monkeypatch):
+    step_progress, recording, _ = _step_progress(monkeypatch, 10)
+    step_progress.advance_to(3)
+
+    step_progress.finish()
+    step_progress.finish()
+
+    assert recording.amounts == [4, 6]
 
 
 def test_missing_compiler_falls_back_to_python_runner(
