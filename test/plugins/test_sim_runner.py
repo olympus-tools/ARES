@@ -724,6 +724,22 @@ def test_forced_runner_without_compiler_raises(
     assert "could not be built" in caplog.text
 
 
+def test_missing_dd_variables_raise_listing_all_of_them(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A DD variable the library does not export must fail on construction."""
+    dd = json.loads(json.dumps(DD))
+    dd["signals"]["g_missing_in"] = {"type": "in", "datatype": "float", "size": []}
+    dd["signals"]["g_missing_out"] = {"type": "out", "datatype": "float", "size": []}
+    dd_path = built_sim_unit.with_suffix(".dd.json")
+    dd_path.write_text(json.dumps(dd))
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+
+    with pytest.raises(ValueError, match=r"g_missing_in, g_missing_out"):
+        SimUnit(file_path=built_sim_unit, dd_path=dd_path)
+
+
 @pytest.mark.skipif(
     not os.environ.get("ARES_RUN_SPEED_TEST"),
     reason="Set ARES_RUN_SPEED_TEST=1 to run the timing comparison.",

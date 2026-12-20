@@ -223,7 +223,7 @@ class SimUnit:
 
         self._dd: DataDictionaryModel = self._load_and_validate_dd(dd_path=dd_path)
         self._library: ctypes.CDLL = self._load_library()
-        self._dll_interface: dict[str, Any] | None = self._setup_c_interface()
+        self._dll_interface: dict[str, Any] = self._setup_c_interface()
         self._setup_sim_function()
 
     @error_msg(
@@ -287,52 +287,50 @@ class SimUnit:
         instance_el=["file_path", "dd_path"],
     )
     @typechecked
-    def _setup_c_interface(self) -> dict[str, Any] | None:
+    def _setup_c_interface(self) -> dict[str, Any]:
         """Maps global variables defined in the Data Dictionary to their corresponding ctypes objects.
 
         This process involves translating the datatype and size information from the DD into
-        `ctypes` types and mapping them to the DLL's global variables.
+        `ctypes` types and mapping them to the DLL's global variables. Every variable
+        declared in the DD must exist in the library.
 
         Returns:
-            dict[str, Any] | None: A dictionary where keys are the variable names from the DD and values
-                are the `ctypes` objects mapped to the DLL's global variables. Returns `None`
-                if an error occurs during mapping (e.g., symbol not found).
+            dict[str, Any]: A dictionary where keys are the variable names from the DD and values
+                are the `ctypes` objects mapped to the DLL's global variables. Empty when the
+                DD declares neither signals nor parameters.
         """
         dll_interface: dict[str, Any] = {}
+        missing_variables: list[str] = []
 
         for dd_element_name, dd_element_value in chain(
             (self._dd.signals or {}).items(), (self._dd.parameters or {}).items()
         ):
+            datatype = dd_element_value.datatype
+            size = dd_element_value.size
+            ctypes_type = SimUnit.DATATYPES[datatype].ctype
+
+            for dimension in reversed(size):
+                ctypes_type *= dimension
+
             try:
-                datatype = dd_element_value.datatype
-                size = dd_element_value.size
-                ctypes_type = SimUnit.DATATYPES[datatype].ctype
-
-                for dimension in reversed(size):
-                    ctypes_type *= dimension
-
                 dll_interface[dd_element_name] = ctypes_type.in_dll(
                     self._library, dd_element_name
                 )
-                logger.debug(
-                    f"Data dictionary variable '{dd_element_name}' defined with datatype '{datatype}' and size '{size}' found successfully in simulation unit.",
-                )
-            except AttributeError as e:
-                logger.warning(
-                    f"Failed to find data dictionary variable '{dd_element_name}' in simulation unit: Symbol not found or type mismatch. {e}",
-                )
+            except ValueError:
+                # ctypes raises ValueError for symbols the library does not export
+                missing_variables.append(dd_element_name)
                 continue
-            except (ValueError, TypeError) as e:
-                logger.warning(
-                    f"An unexpected failure occurred while finding data dictionary variable '{dd_element_name}' in simulation unit: {e}",
-                )
-                continue
-
-        if not dll_interface:
-            logger.warning(
-                "There is no data dictionary variable that could be found in simulation unit."
+            logger.debug(
+                f"Data dictionary variable '{dd_element_name}' defined with datatype '{datatype}' and size '{size}' found successfully in simulation unit.",
             )
-            return None
+
+        if missing_variables:
+            raise ValueError(
+                f"Data dictionary variables not found in '{self.file_path}': "
+                f"{', '.join(missing_variables)}"
+            )
+        if not dll_interface:
+            logger.debug("The data dictionary declares no signals or parameters.")
         return dll_interface
 
     @error_msg(
