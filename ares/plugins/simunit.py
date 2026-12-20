@@ -35,7 +35,6 @@ import copy
 import ctypes
 import json
 import time
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import chain
@@ -979,9 +978,9 @@ class SimUnit:
         """Cast all values in the input dictionary to the numpy dtypes defined in the Data Dictionary.
 
         Ensures all AresSignal and AresParameter values are in the correct numeric format
-        before being written to the simulation interface. Signals/parameters shared by
-        several DD elements are cast on copies so each entry keeps its own dtype without
-        mutating the shared source; uniquely mapped entries are cast in place.
+        before being written to the simulation interface. Every matching entry is cast on
+        a shallow copy, so the provided objects keep their dtype and several DD elements
+        can share one source while each gets its own dtype.
 
         Args:
             sim_input (dict[str, AresBaseType]): Dictionary of AresSignal or AresParameter
@@ -990,31 +989,24 @@ class SimUnit:
                 section (signals or parameters) providing the expected dtypes.
 
         Returns:
-            dict[str, AresBaseType]: The input dictionary with each matching entry cast to
-                its DD dtype.
+            dict[str, AresBaseType]: A new dictionary where each matching entry is a copy
+                cast to its DD dtype. The input dictionary is not modified.
         """
-        aliased_ids = Counter(
-            id(sim_input[dd_element_name])
-            for dd_element_name in dd_element_dict
-            if dd_element_name in sim_input
-        )
+        sim_input_typed = dict(sim_input)
         for dd_element_name, dd_element_value in dd_element_dict.items():
             try:
                 if dd_element_name not in sim_input:
                     continue
-                source_element = sim_input[dd_element_name]
-                target_dtype = self.DATATYPES[dd_element_value.datatype].np_dtype
-                if aliased_ids[id(source_element)] > 1:
-                    typed_element = copy.copy(source_element)
-                    typed_element.dtype_cast(target_dtype)
-                    sim_input[dd_element_name] = typed_element
-                else:
-                    source_element.dtype_cast(target_dtype)
+                typed_element = copy.copy(sim_input[dd_element_name])
+                typed_element.dtype_cast(
+                    self.DATATYPES[dd_element_value.datatype].np_dtype
+                )
+                sim_input_typed[dd_element_name] = typed_element
             except (KeyError, TypeError, ValueError) as e:
                 raise ValueError(
                     f"Typecast of DD element '{dd_element_name}' to '{dd_element_value.datatype}' failed: {e}"
                 ) from e
-        return sim_input
+        return sim_input_typed
 
     @typechecked
     def _read_dll_interface(self) -> dict[str, Any]:

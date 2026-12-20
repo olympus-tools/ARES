@@ -425,6 +425,31 @@ def test_c_runner_casts_aliased_input_to_each_dd_dtype(
     np.testing.assert_array_equal(results["g_alias_out"], expected)
 
 
+def test_run_does_not_change_dtype_of_provided_signals_and_parameters(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Casting to the DD dtypes must happen on copies, not on the caller's objects."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    n_steps = 3
+    timestamps = np.arange(n_steps, dtype=np.float32)
+    signal_float = AresSignal(
+        label="g_in1", value=np.linspace(0, 1, n_steps), timestamps=timestamps
+    )
+    signal_int = AresSignal(
+        label="g_scalar_in",
+        value=np.arange(n_steps, dtype=np.int64),
+        timestamps=timestamps,
+    )
+    parameter = AresParameter(label="g_param_keep", value=np.array(2.0))
+
+    sim_unit.run(data=[signal_float, signal_int], parameters=[parameter])
+
+    assert signal_float.value.dtype == np.float64
+    assert signal_int.value.dtype == np.int64
+    assert parameter.value.dtype == np.float64
+    assert sim_unit._dll_interface["g_param_keep"].value == 2.0
+
+
 def test_input_typecast_does_not_mutate_aliased_source(
     monkeypatch, tmp_path, built_sim_unit
 ):
