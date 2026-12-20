@@ -33,6 +33,7 @@ limitations under the License:
 
 import gc
 import json
+import logging
 import os
 import re
 import subprocess
@@ -445,6 +446,64 @@ def test_compile_handles_timeout(monkeypatch, tmp_path):
     assert SimulationRunner._compile(out_path) is False
     assert not out_path.exists()
     assert not list(out_path.parent.glob("*"))
+
+
+def test_compile_logs_compiler_output_at_info(monkeypatch, tmp_path, caplog):
+    """Logs compiler stdout and stderr at INFO when compilation succeeds."""
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: "cc"))
+    caplog.set_level(logging.INFO, logger="ares.plugins.sim_interface")
+
+    def run_compiler(command, **kwargs):
+        output_path = Path(command[command.index("-o") + 1])
+        output_path.write_bytes(b"compiled")
+        return subprocess.CompletedProcess(
+            command, 0, stdout="compiler stdout", stderr="compiler stderr"
+        )
+
+    monkeypatch.setattr(subprocess, "run", run_compiler)
+    out_path = tmp_path / "cache" / "runner.so"
+
+    assert SimulationRunner._compile(out_path) is True
+    assert any(
+        record.levelname == "INFO"
+        and "compiler stdout" in record.message
+        and "compiler stderr" in record.message
+        for record in caplog.records
+    )
+
+
+def test_compile_logs_failure_output_only_once(monkeypatch, tmp_path, caplog):
+    """Logs compiler failure output at INFO without repeating it in the warning."""
+    monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: "cc"))
+    caplog.set_level(logging.INFO, logger="ares.plugins.sim_interface")
+
+    def fail_compilation(command, **kwargs):
+        raise subprocess.CalledProcessError(
+            returncode=1,
+            cmd=command,
+            output="compiler stdout",
+            stderr="compiler stderr",
+        )
+
+    monkeypatch.setattr(subprocess, "run", fail_compilation)
+    out_path = tmp_path / "cache" / "runner.so"
+
+    assert SimulationRunner._compile(out_path) is False
+
+    output_records = [
+        record
+        for record in caplog.records
+        if record.levelname == "INFO" and "Compiler output:" in record.message
+    ]
+    assert len(output_records) == 1
+    assert "compiler stdout" in output_records[0].message
+    assert "compiler stderr" in output_records[0].message
+    warning_records = [
+        record for record in caplog.records if record.levelname == "WARNING"
+    ]
+    assert len(warning_records) == 1
+    assert "compiler stdout" not in warning_records[0].message
+    assert "compiler stderr" not in warning_records[0].message
 
 
 def test_compile_handles_cache_directory_error(monkeypatch, tmp_path):

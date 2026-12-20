@@ -230,19 +230,31 @@ class SimulationRunner:
         command = [compiler, *flags, "-o", str(tmp_path), str(cls._source_path())]
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
+            result = subprocess.run(
                 command,
                 capture_output=True,
                 text=True,
                 check=True,
                 timeout=60,
             )
+            compiler_output = "\n".join(
+                output.strip()
+                for output in (result.stdout, result.stderr)
+                if output and output.strip()
+            )
+            if compiler_output:
+                logger.info(f"Compiler output: {compiler_output}")
             tmp_path.replace(out_path)
         except (subprocess.SubprocessError, OSError) as e:
-            details = ""
-            if isinstance(e, subprocess.CalledProcessError) and e.stderr:
-                details = f" Compiler output: {e.stderr.strip()}"
-            logger.warning(f"Compiling the simulation runner failed: {e}{details}")
+            if isinstance(e, subprocess.CalledProcessError):
+                compiler_output = "\n".join(
+                    output.strip()
+                    for output in (e.stdout, e.stderr)
+                    if output and output.strip()
+                )
+                if compiler_output:
+                    logger.info(f"Compiler output: {compiler_output}")
+            logger.warning(f"Compiling the simulation runner failed: {e}")
             try:
                 tmp_path.unlink(missing_ok=True)
             except OSError as cleanup_error:
