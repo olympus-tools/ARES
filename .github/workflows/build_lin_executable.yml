@@ -44,7 +44,15 @@ jobs:
         run: |
           make -C examples/sim_unit all
 
-      - name: Run all workflow examples with Executable
+      - name: Run all workflow examples with Executable (C)
+        env:
+            ARES_SIM_RUNNER: crunner
+        run: |
+          make -C examples ARES=../dist/ares
+
+      - name: Run all workflow examples with Executable (python)
+        env:
+            ARES_SIM_RUNNER: python
         run: |
           make -C examples ARES=../dist/ares
 
