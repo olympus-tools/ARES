@@ -351,7 +351,7 @@ class SimulationRunner:
         inputs: Sequence[SignalBinding],
         outputs: Sequence[SignalBinding],
         progress_cb: Callable[[int], None] | None = None,
-    ) -> None:
+    ):
         """Execute the simulation in C.
 
         All ctypes plumbing (function pointer array, signal lists, callback wrapper)
