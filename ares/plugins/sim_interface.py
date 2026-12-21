@@ -194,6 +194,7 @@ class SimulationRunner:
     @safely_run(
         default_return=None,
         exception_msg="Loading sim_interface.c library failed.",
+        log_level="INFO",
         log=logger,
     )
     def _load(path: Path) -> ctypes.CDLL | None:
@@ -316,7 +317,7 @@ class SimulationRunner:
         error: Exception | None = None
         try:
             cached = cls._cached_library_path()
-            library = cls._load(cached)
+            library = cls._load(cached) if cached.exists() else None
             if library is None and cls._compile(cached):
                 library = cls._load(cached)
             if library is not None:

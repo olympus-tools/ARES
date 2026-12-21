@@ -398,6 +398,32 @@ def test_invalid_runner_override_is_rejected(monkeypatch, caplog):
     assert "ARES_SIM_RUNNER='nonsense' is invalid" in caplog.text
 
 
+@pytest.mark.parametrize("cached_content", [None, b"not a shared library"])
+def test_load_recompiles_unusable_cache_without_warning(
+    monkeypatch, tmp_path, caplog, cached_content
+):
+    """
+    Tests that a missing or broken cached runner is compiled without warning the
+    user, and that a missing one is not even attempted to be loaded.
+
+    Args:
+        monkeypatch: pytest fixture to set environment variables.
+        tmp_path: pytest fixture providing an empty cache directory.
+        caplog: pytest fixture capturing log records.
+        cached_content (bytes | None): Content of the cached library, None if missing.
+    """
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path))
+    monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
+    caplog.set_level(logging.DEBUG, logger="ares.plugins.sim_interface")
+    if cached_content is not None:
+        SimulationRunner._cached_library_path().write_bytes(cached_content)
+
+    assert SimulationRunner.load() is not None
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    if cached_content is None:
+        assert "Loading sim_interface.c library failed" not in caplog.text
+
+
 def test_cached_library_path_depends_on_source_and_header(monkeypatch, tmp_path):
     monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
     source = tmp_path / "sim_interface.c"
