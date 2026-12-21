@@ -229,6 +229,7 @@ class SimulationRunner:
 
         tmp_path = out_path.with_name(f"{out_path.name}.tmp{os.getpid()}")
         command = [compiler, *flags, "-o", str(tmp_path), str(cls._source_path())]
+        logger.info(f"Building the sim_interface dynamic library '{out_path}'.")
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             result = subprocess.run(
