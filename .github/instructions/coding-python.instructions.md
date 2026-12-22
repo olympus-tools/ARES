@@ -26,12 +26,14 @@ applyTo: '**/*.py'
 - For libraries or external dependencies, mention their usage and purpose in comments.
 - Use consistent naming conventions and follow language-specific best practices.
 - Write concise, efficient, and idiomatic code that is also easily understandable.
-- Doc-strings and comments should always be written in clear english.
+- Doc-strings and comments should always be written in clear english and list input arguments under `Args`, return values under `Returns`. 
+- Doc-strings must not contain information about raised errors (e.g. under `Raises`).
 - Use the `@safely_run` and `@error_msg` decorators from `ares.utils.decorators` for robust error handling and logging in your classes and functions. Pass relevant attributes to `safely_run` (e.g., `include_args`, `instance_el`) to improve context in logs.
 
 ## Code Style and Formatting
 
 - Use ruff formatting instructions from pyproject.toml file.
+- `None` returns of functions must not be annotated. 
 - Every python file except __init__.py should have the following docstring at the beginning:
 
 ```python

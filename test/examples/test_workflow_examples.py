@@ -79,6 +79,7 @@ def test_workflow_example(workflow_file: str, tmp_path):
 
     output_dir = tmp_path / "output"
     output_dir.mkdir()
+    cache_dir = tmp_path / "ares-cache"
 
     command = [
         str(python_executable),
@@ -95,6 +96,7 @@ def test_workflow_example(workflow_file: str, tmp_path):
 
     env = dict(**os.environ)
     env["PYTHONPATH"] = str(project_root)
+    env["ARES_CACHE"] = str(cache_dir)
 
     result = subprocess.run(
         command,
@@ -119,5 +121,10 @@ def test_workflow_example(workflow_file: str, tmp_path):
     success_string = "ARES pipeline successfully finished."
     assert success_string in clean_stdout, (
         f"Success string '{success_string}' not found in output.\n"
+        f"STDOUT:\n{clean_stdout}"
+    )
+    cache_string = f"ARES cache directory: {cache_dir.resolve()}"
+    assert clean_stdout.count(cache_string) == 1, (
+        f"Expected cache directory string '{cache_string}' exactly once.\n"
         f"STDOUT:\n{clean_stdout}"
     )
