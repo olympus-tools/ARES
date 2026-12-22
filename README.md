@@ -114,8 +114,12 @@ ares pipeline --workflow <path_to_workflow.json> [OPTIONS]
 | :--- | :--- | :--- | :--- | :--- |
 | `--workflow` | `-wf` | Path to the workflow JSON file. | Yes | - |
 | `--output` | `-o` | Directory where output files (data, parameter, workflow state) will be saved. If omitted, ARES creates an `output/` subdirectory relative to the workflow file. | No | `<workflow_dir>/output/` |
-| `--log-dir` | | Directory where log files are written. | No | `<package>/logs` |
+| `--log-dir` | | Directory where log files are written. | No | `<ares_cache>/logs` |
 | `--log-level` | | Logging verbosity (`10=DEBUG`, `20=INFO`, `30=WARNING`, `40=ERROR`, `50=CRITICAL`). | No | `20` (INFO) |
+
+`<ares_cache>` is `~/.cache/ares` (or `$XDG_CACHE_HOME/ares`) on Linux and
+macOS, and `%LOCALAPPDATA%\ares` on Windows. Set the environment variable
+`ARES_CACHE` to use a different directory.
 
 
 ### Example

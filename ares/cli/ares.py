@@ -81,7 +81,7 @@ def cli():
     "--log-dir",
     default=None,
     type=click.Path(file_okay=False, path_type=Path),
-    help="Directory where log files will be written. Defaults to <package>/logs.",
+    help="Directory where log files will be written. Defaults to <ARES cache>/logs.",
 )
 @click.option(
     "--log-level",
@@ -106,7 +106,7 @@ def pipeline_command(workflow, output, log_dir, log_level):
         output (Path | None): Absolute path to the output directory.
             If None, results are written to a subdirectory 'output' next to the workflow file.
         log_dir (Path | None): Directory where log files will be written.
-            Defaults to ``<package>/logs`` when None.
+            Defaults to ``logs`` in the ARES cache directory when None.
         log_level (int): Integer log level for the root logger (e.g. 10=DEBUG, 20=INFO).
     """
     create_logger(log_dir=log_dir, level=log_level)
