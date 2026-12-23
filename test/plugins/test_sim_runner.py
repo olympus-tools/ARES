@@ -44,6 +44,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.plugins.simunit import simunit as simunit_module
@@ -53,7 +54,8 @@ from ares.plugins.simunit.sim_interface import (
     SignalListBuffer,
     SimulationRunner,
 )
-from ares.plugins.simunit.simunit import SimUnit, _StepProgress
+from ares.plugins.simunit.simunit import SimUnit, _StepProgress, ares_plugin
+from ares.pydantic_models.workflow_model import SimUnitElement
 
 C_SIM_UNIT = r"""
 #include <stdint.h>
@@ -938,6 +940,134 @@ def test_missing_dd_variables_raise_listing_all_of_them(
 
     with pytest.raises(ValueError, match=r"g_missing_in, g_missing_out"):
         SimUnit(file_path=built_sim_unit, dd_path=dd_path)
+
+
+C_ACCUMULATOR = r"""
+float acc_in = 0.0f;
+float acc_out = 0.0f;
+float acc_gain = 1.0f;
+static float state = 0.0f;
+
+void ares_simunit(void) {
+  state += acc_in * acc_gain;
+  acc_out = state;
+}
+"""
+
+ACCUMULATOR_DD = {
+    "signals": {
+        "acc_in": {"type": "in", "datatype": "float", "size": []},
+        "acc_out": {"type": "out", "datatype": "float", "size": []},
+    },
+    "parameters": {"acc_gain": {"datatype": "float", "size": []}},
+}
+
+
+@pytest.fixture
+def accumulator(tmp_path: Path) -> Path:
+    """Compiles a stateful simulation unit without any initialization function."""
+    compiler = SimulationRunner._get_compiler()
+    if compiler is None:
+        pytest.skip("No C compiler available to build the simulation unit.")
+
+    lib_path = tmp_path / "accumulator.so"
+    src_path = tmp_path / "accumulator.c"
+    src_path.write_text(C_ACCUMULATOR)
+    subprocess.run(
+        [compiler, "-shared", "-fPIC", "-O2", "-o", str(lib_path), str(src_path)],
+        check=True,
+        capture_output=True,
+    )
+    lib_path.with_suffix(".dd.json").write_text(json.dumps(ACCUMULATOR_DD))
+    return lib_path
+
+
+def _accumulator_input(value: float = 1.0) -> list[AresSignal]:
+    return [
+        AresSignal(
+            label="acc_in",
+            value=np.full(3, value, dtype=np.float32),
+            timestamps=np.arange(3, dtype=np.float32),
+        )
+    ]
+
+
+@pytest.mark.parametrize("force", ["python", "crunner"])
+def test_each_run_starts_with_fresh_library_state(
+    monkeypatch, tmp_path, accumulator, force
+):
+    """Neither C state nor a written parameter may leak into the next run."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, accumulator, force=force)
+    gain = AresParameter(label="acc_gain", value=np.array(10.0, dtype=np.float32))
+
+    with_gain = sim_unit.run(data=_accumulator_input(), parameters=[gain])
+    without_gain = sim_unit.run(data=_accumulator_input(), parameters=[])
+
+    np.testing.assert_array_equal(with_gain[0].value, [10.0, 20.0, 30.0])
+    np.testing.assert_array_equal(without_gain[0].value, [1.0, 2.0, 3.0])
+
+
+def test_sim_units_with_the_same_library_do_not_share_state(
+    monkeypatch, tmp_path, accumulator
+):
+    """A library that is still in use is loaded from a copy, removed on close."""
+    first = _make_sim_unit(monkeypatch, tmp_path, accumulator)
+    second = _make_sim_unit(monkeypatch, tmp_path, accumulator)
+
+    first_result = first.run(data=_accumulator_input(), parameters=[])
+    second_result = second.run(data=_accumulator_input(), parameters=[])
+
+    np.testing.assert_array_equal(first_result[0].value, [1.0, 2.0, 3.0])
+    np.testing.assert_array_equal(second_result[0].value, [1.0, 2.0, 3.0])
+
+    copies = list((tmp_path / "cache").rglob(accumulator.name))
+    assert len(copies) == 1
+    first.close()
+    second.close()
+    assert not copies[0].exists()
+
+
+def test_close_unloads_library_and_can_be_repeated(monkeypatch, tmp_path, accumulator):
+    """A closed unit releases its library and loads it again when it is run."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, accumulator)
+    assert SimUnit._is_library_loaded(accumulator)
+
+    sim_unit.close()
+    sim_unit.close()
+    assert not SimUnit._is_library_loaded(accumulator)
+
+    result = sim_unit.run(data=_accumulator_input(), parameters=[])
+    sim_unit.close()
+    np.testing.assert_array_equal(result[0].value, [1.0, 2.0, 3.0])
+
+
+def test_plugin_variants_do_not_share_state(monkeypatch, tmp_path, accumulator):
+    """Every recording processed by one sim_unit element starts from zero."""
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setattr(AresDataInterface, "cache", {})
+    monkeypatch.setattr(AresDataInterface, "tmp_hash_lists", [])
+    recordings = [
+        AresDataInterface.create(data=_accumulator_input(value)) for value in (1.0, 2.0)
+    ]
+    element = SimUnitElement.model_construct(
+        type="sim_unit",
+        name="accumulator",
+        file_path=accumulator,
+        data_dictionary=accumulator.with_suffix(".dd.json"),
+        parameter_obj=[],
+        data_obj=[recordings],
+        source_priority=[],
+        stepsize=1000,
+    )
+
+    ares_plugin(element)
+
+    results = [
+        signal.value.tolist()
+        for data_obj in AresDataInterface.cache.values()
+        for signal in data_obj.get(label_filter=["acc_out"]) or []
+    ]
+    assert results == [[1.0, 2.0, 3.0], [2.0, 4.0, 6.0]]
 
 
 @pytest.mark.skipif(

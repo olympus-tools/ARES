@@ -31,11 +31,16 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import _ctypes
 import copy
 import ctypes
 import json
+import os
+import shutil
+import tempfile
 import time
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
@@ -58,6 +63,7 @@ from ares.pydantic_models.datadictionary_model import (
     SignalElement,
 )
 from ares.pydantic_models.workflow_model import SimUnitElement
+from ares.utils.cache import ares_cache_dir
 from ares.utils.decorators import error_msg
 from ares.utils.logger import create_logger
 from ares.utils.progress import AresProgress
@@ -191,6 +197,9 @@ class SimUnit:
 
     Loads and validates the Data Dictionary, maps C global variables to ctypes objects,
     and provides methods to run the simulation over a sequence of time steps.
+
+    Every run starts with a freshly loaded library, so the C variables have their
+    initial values and nothing leaks from one run into the next.
     """
 
     DATATYPES: ClassVar[dict[str, DataTypeMapping]] = {
@@ -237,9 +246,79 @@ class SimUnit:
         self._sim_runner: SimulationRunner | None = SimulationRunner.load()
 
         self._dd: DataDictionaryModel = self._load_and_validate_dd(dd_path=dd_path)
-        self._library: ctypes.CDLL = self._load_library()
-        self._dll_interface: dict[str, Any] = self._setup_c_interface()
+        self._library: ctypes.CDLL | None = None
+        self._library_copy_dir: tempfile.TemporaryDirectory | None = None
+        self._dll_interface: dict[str, Any] = {}
+        self._library_is_fresh: bool = False
+        self._open_library()
+
+    @typechecked
+    def _open_library(self):
+        """Loads the library and binds its variables and functions."""
+        self._library = self._load_library()
+        self._dll_interface = self._setup_c_interface()
         self._setup_sim_function()
+        self._library_is_fresh = True
+
+    @typechecked
+    def close(self):
+        """Unloads the library and removes its temporary copy, if there is one.
+
+        Can be called repeatedly. A closed simulation unit loads the library again
+        on its next run.
+        """
+        self._dll_interface = {}
+        self._sim_functions_init = []
+        self._sim_functions_cyclical = []
+        self._library_is_fresh = False
+
+        if self._library is not None:
+            self._unload_library(self._library)
+            self._library = None
+        if self._library_copy_dir is not None:
+            self._library_copy_dir.cleanup()
+            self._library_copy_dir = None
+
+    @staticmethod
+    @typechecked
+    def _unload_library(library: ctypes.CDLL):
+        """Releases one reference to a loaded library.
+
+        ctypes never unloads libraries by itself and offers no public function for it.
+
+        Args:
+            library (ctypes.CDLL): Library to release.
+        """
+        if os.name == "nt":
+            _ctypes.FreeLibrary(library._handle)
+        else:
+            _ctypes.dlclose(library._handle)
+
+    @staticmethod
+    @typechecked
+    def _is_library_loaded(file_path: Path) -> bool:
+        """Checks whether the current process already has a library loaded.
+
+        Args:
+            file_path (Path): Path to the shared library file.
+
+        Returns:
+            bool: `True` if loading the path again would return the same library,
+                including the current values of its variables.
+        """
+        if os.name == "nt":
+            get_module_handle = ctypes.WinDLL("kernel32").GetModuleHandleW
+            get_module_handle.argtypes = [ctypes.c_wchar_p]
+            get_module_handle.restype = ctypes.c_void_p
+            return get_module_handle(str(file_path)) is not None
+
+        try:
+            library = ctypes.CDLL(file_path, mode=os.RTLD_NOLOAD)
+        except OSError:
+            return False
+        # a successful lookup counts as an additional reference
+        SimUnit._unload_library(library)
+        return True
 
     @error_msg(
         exception_msg="Unexpected error loading data dictionary json-file.",
@@ -285,11 +364,28 @@ class SimUnit:
         """Loads a shared library file using `ctypes`.
 
         This makes the symbols (variables and functions) from the C library accessible in Python.
+        Loading a path that is already loaded returns the same library with its current
+        state. In that case, e.g. if another simulation unit uses it, a temporary copy is
+        loaded instead. The original is preferred, because libraries it depends on may be
+        searched relative to its location.
 
         Returns:
             ctypes.CDLL: The loaded `ctypes.CDLL` object.
         """
-        library = ctypes.CDLL(self.file_path)
+        load_path = self.file_path
+        if self._is_library_loaded(self.file_path):
+            # the cache directory already holds the C runner library, so loading works there
+            cache_dir = ares_cache_dir()
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            self._library_copy_dir = tempfile.TemporaryDirectory(
+                prefix="sim_unit-", dir=cache_dir, ignore_cleanup_errors=True
+            )
+            load_path = Path(self._library_copy_dir.name) / self.file_path.name
+            shutil.copy2(self.file_path, load_path)
+            logger.debug(
+                f"Library '{self.file_path}' is already in use, loading the copy '{load_path}'.",
+            )
+        library = ctypes.CDLL(load_path)
 
         logger.info(
             f"Library '{self.file_path}' successfully loaded.",
@@ -410,7 +506,9 @@ class SimUnit:
 
         It processes input data, writes it to the C interface, does a consistency check,
         calls the simulation function for each time step and reads the output back as
-        AresSignal objects. The stepping is done by one of two runners:
+        AresSignal objects. The library is reloaded before every further run, so each run
+        starts with the initial values of the C variables. The stepping is done by one of
+        two runners:
         - c-runner:         data handling is done in C (fast, compiler is mandatory)
         - python-runner:    data handling is done in python (slower, compiler not mandatory)
 
@@ -425,6 +523,11 @@ class SimUnit:
                 time steps.
         """
         logger.info("Starting ares simulation...")
+
+        if not self._library_is_fresh:
+            self.close()
+            self._open_library()
+        self._library_is_fresh = False
 
         sim_result: dict[str, AresSignal] = {}
         if data:
@@ -1137,60 +1240,61 @@ def ares_plugin(plugin_input: SimUnitElement):
     if not data_lists:
         data_lists = [[AresDataInterface.create()]]
 
-    sim_unit = SimUnit(
-        file_path=plugin_input.file_path,
-        dd_path=plugin_input.data_dictionary,
-        source_name=plugin_input.name,
-    )
+    with closing(
+        SimUnit(
+            file_path=plugin_input.file_path,
+            dd_path=plugin_input.data_dictionary,
+            source_name=plugin_input.name,
+        )
+    ) as sim_unit:
+        label_filter_signal = sim_unit.input_keys("signals")
+        label_filter_parameter = sim_unit.input_keys("parameters")
 
-    label_filter_signal = sim_unit.input_keys("signals")
-    label_filter_parameter = sim_unit.input_keys("parameters")
+        total_variants = sum(
+            len(parameter_list) for parameter_list in parameter_lists
+        ) * sum(len(data_list) for data_list in data_lists)
 
-    total_variants = sum(
-        len(parameter_list) for parameter_list in parameter_lists
-    ) * sum(len(data_list) for data_list in data_lists)
-
-    parameter_inputs: list[tuple[AresParamInterface, list[AresParameter]]] = []
-    for parameter_list in parameter_lists:
-        for parameter_obj in parameter_list:
-            parameter_inputs.append(
-                (
-                    parameter_obj,
-                    parameter_obj.get(
-                        label_filter=label_filter_parameter,
-                        transpose=plugin_input.transpose_parameter,
-                    ),
-                )
-            )
-
-    with AresProgress("Simulation Variants", total=total_variants) as progress:
-        for data_list in data_lists:
-            for data_obj in data_list:
-                sim_data = data_obj.get(
-                    stepsize=plugin_input.stepsize,
-                    label_filter=label_filter_signal,
-                    vstack_pattern=plugin_input.vstack_pattern,
-                    resample_method=plugin_input.resample_method,
-                    resample_tolerance=plugin_input.resample_tolerance,
-                    source_priority=plugin_input.source_priority,
+        parameter_inputs: list[tuple[AresParamInterface, list[AresParameter]]] = []
+        for parameter_list in parameter_lists:
+            for parameter_obj in parameter_list:
+                parameter_inputs.append(
+                    (
+                        parameter_obj,
+                        parameter_obj.get(
+                            label_filter=label_filter_parameter,
+                            transpose=plugin_input.transpose_parameter,
+                        ),
+                    )
                 )
 
-                for parameter_obj, sim_parameters in parameter_inputs:
-                    dependencies = [parameter_obj.hash, data_obj.hash]
-
-                    sim_result = sim_unit.run(
-                        data=sim_data,
-                        parameters=sim_parameters,
+        with AresProgress("Simulation Variants", total=total_variants) as progress:
+            for data_list in data_lists:
+                for data_obj in data_list:
+                    sim_data = data_obj.get(
+                        stepsize=plugin_input.stepsize,
+                        label_filter=label_filter_signal,
+                        vstack_pattern=plugin_input.vstack_pattern,
+                        resample_method=plugin_input.resample_method,
+                        resample_tolerance=plugin_input.resample_tolerance,
+                        source_priority=plugin_input.source_priority,
                     )
 
-                    if sim_result is not None:
-                        AresDataInterface.create(
-                            data=sim_result,
-                            dependencies=dependencies,
+                    for parameter_obj, sim_parameters in parameter_inputs:
+                        dependencies = [parameter_obj.hash, data_obj.hash]
+
+                        sim_result = sim_unit.run(
+                            data=sim_data,
+                            parameters=sim_parameters,
                         )
-                    else:
-                        logger.warning(
-                            f"Simulation returned no result for parameter hash '{parameter_obj.hash}' "
-                            f"and data hash '{data_obj.hash}'."
-                        )
-                    progress.advance()
+
+                        if sim_result is not None:
+                            AresDataInterface.create(
+                                data=sim_result,
+                                dependencies=dependencies,
+                            )
+                        else:
+                            logger.warning(
+                                f"Simulation returned no result for parameter hash '{parameter_obj.hash}' "
+                                f"and data hash '{data_obj.hash}'."
+                            )
+                        progress.advance()

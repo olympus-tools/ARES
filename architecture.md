@@ -156,7 +156,7 @@ classDiagram
 **Plugin Architecture:**
 - **AresPluginInterface**: Dynamic plugin loader function using `importlib`
 - **Plugin Entrypoint**: Each plugin module must provide `ares_plugin(plugin_input)` function
-- **SimUnit**: Built-in plugin for C/C++ simulation unit execution via ctypes
+- **SimUnit**: Built-in plugin for C/C++ simulation unit execution via ctypes. The library is reloaded for every run, so no C state is carried over between variants
 - **Extensibility**: Custom plugins can be added without modifying core code
 
 **Plugin Workflow:**
