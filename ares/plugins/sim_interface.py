@@ -229,6 +229,7 @@ class SimulationRunner:
 
         tmp_path = out_path.with_name(f"{out_path.name}.tmp{os.getpid()}")
         command = [compiler, *flags, "-o", str(tmp_path), str(cls._source_path())]
+        logger.info(f"Building the sim_interface dynamic library '{out_path}'.")
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             result = subprocess.run(
@@ -312,14 +313,14 @@ class SimulationRunner:
             )
             return None
 
-        cached: Path | None = None
+        cached_lib_path: Path | None = None
         runner: SimulationRunner | None = None
         error: Exception | None = None
         try:
-            cached = cls._cached_library_path()
-            library = cls._load(cached) if cached.exists() else None
-            if library is None and cls._compile(cached):
-                library = cls._load(cached)
+            cached_lib_path = cls._cached_library_path()
+            library = cls._load(cached_lib_path) if cached_lib_path.exists() else None
+            if library is None and cls._compile(cached_lib_path):
+                library = cls._load(cached_lib_path)
             if library is not None:
                 runner = cls(library)
         except (OSError, subprocess.SubprocessError, AttributeError) as e:
@@ -342,7 +343,7 @@ class SimulationRunner:
                 )
             return None
 
-        logger.info(f"C simulation runner loaded from '{cached}'.")
+        logger.info(f"C simulation runner loaded from '{cached_lib_path}'.")
         return runner
 
     def run(

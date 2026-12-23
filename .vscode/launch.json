@@ -18,7 +18,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example data_convertion",
@@ -37,7 +37,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example data_labelfilter",
@@ -56,7 +56,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example data_resampling",
@@ -75,7 +75,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example data_vstack",
@@ -94,7 +94,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example data_merge",
@@ -114,7 +114,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example param_caching",
@@ -133,7 +133,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example param_convertion",
@@ -152,7 +152,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example param_labelfilter",
@@ -171,7 +171,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example parameter_merge",
@@ -190,7 +190,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example plugin_manipulation",
@@ -209,7 +209,7 @@
             ],
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example simunit_dependencies",
@@ -229,7 +229,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example simunit_interface_std",
@@ -249,7 +249,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example simunit_interface_alt",
@@ -269,7 +269,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example simunit_interface_alt_default",
@@ -289,7 +289,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example simunit_interface_alt_value",
@@ -309,7 +309,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         },
         {
             "name": "ARES example simunit_vstack",
@@ -329,7 +329,7 @@
             "console": "integratedTerminal",
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "prepare-simunit-all",
-            "postDebugTask": "clean-light"
+            "postDebugTask": "clean"
         }
     ]
 }

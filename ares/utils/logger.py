@@ -41,6 +41,7 @@ from typing import cast
 
 import colorlog
 
+from ares.utils.cache import ares_cache_dir
 from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
 # Context variable for the current workflow element
@@ -123,16 +124,15 @@ def create_logger(
     Args:
         name (str | None): The name for the logger, typically ``__name__``.
             ``None`` creates or retrieves the root logger. Defaults to None.
-        log_dir (Path | None): Directory for log files. Defaults to ``<package>/logs``.
+        log_dir (Path | None): Directory for log files. Defaults to ``logs`` in the ARES cache directory.
         level (int): The logging level, e.g., ``logging.INFO``. Defaults to ``logging.INFO``.
 
     Returns:
         logging.Logger: A configured logger instance for ARES.
     """
     root_logger = cast(AresLogger, logging.getLogger())
-    default_log_dir = Path(__file__).parent / "../../logs"
     resolved_log_dir = (
-        default_log_dir if log_dir is None else Path(log_dir) / "ares_log"
+        ares_cache_dir() / "logs" if log_dir is None else Path(log_dir) / "ares_logs"
     )
 
     if name is None:

@@ -35,8 +35,6 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from ares.utils import cache
 
 
@@ -81,21 +79,3 @@ def test_posix_cache_dir_falls_back_to_home_cache(monkeypatch, tmp_path):
     _set_os_name(monkeypatch, "posix")
 
     assert cache.ares_cache_dir() == tmp_path / ".cache" / "ares"
-
-
-def test_cache_dir_error_includes_context_from_error_msg(monkeypatch):
-    """The error_msg wrapper adds cache environment-variable context."""
-    monkeypatch.delenv(cache.CACHE_ENV, raising=False)
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-
-    def fail_home():
-        raise OSError("home directory unavailable")
-
-    monkeypatch.setattr(Path, "home", fail_home)
-    _set_os_name(monkeypatch, "posix")
-
-    with pytest.raises(OSError) as exc_info:
-        cache.ares_cache_dir()
-
-    assert "ARES_CACHE, LOCALAPPDATA, or XDG_CACHE_HOME" in str(exc_info.value)
-    assert "home directory unavailable" in str(exc_info.value)

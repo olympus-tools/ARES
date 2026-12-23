@@ -45,6 +45,7 @@ import numpy as np
 import pytest
 
 from ares.interface.data.ares_signal import AresSignal
+from ares.interface.parameter.ares_parameter import AresParameter
 from ares.plugins import simunit as simunit_module
 from ares.plugins.sim_interface import (
     GFUNCTYPE,
@@ -66,6 +67,9 @@ double g_out1 = 0.0;
 float g_alias_out = 0.0f;
 uint32_t g_arr_out[3] = {0, 0, 0};
 int32_t g_inout = 0;
+float g_param_keep = 1.0f;
+float g_param_const = 1.0f;
+uint32_t g_param_arr[3] = {5, 6, 7};
 
 void ares_simunit_init_1(void) {
   g_out1 = 0.0;
@@ -114,7 +118,19 @@ DD = {
         "g_arr_out": {"type": "out", "datatype": "uint32", "size": [3]},
         "g_inout": {"type": "inout", "datatype": "int32", "size": []},
     },
-    "parameters": {},
+    "parameters": {
+        "g_param_keep": {"datatype": "float", "size": []},
+        "g_param_const": {
+            "datatype": "float",
+            "size": [],
+            "mapping_alternatives": [3.5],
+        },
+        "g_param_arr": {
+            "datatype": "uint32",
+            "size": [3],
+            "mapping_alternatives": ["param_arr_source"],
+        },
+    },
 }
 
 
@@ -263,6 +279,125 @@ def test_unmapped_inout_is_left_to_the_simulation_unit(
     )
 
 
+def test_unmapped_in_signal_gets_static_default_zero_and_warns(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A pure 'in' signal without source and alternative becomes a static 0 series."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    warnings: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
+    n_steps = 5
+    data_dict = {
+        signal.label: signal for signal in _inputs(n_steps) if signal.label != "g_in1"
+    }
+
+    mapped = sim_unit._map_sim_input_data(
+        data_dict=data_dict,
+        time_steps=n_steps,
+        timestamps=np.arange(n_steps, dtype=np.float32),
+    )
+
+    default = mapped.signals["g_in1"]
+    assert default.value.shape == (n_steps,)
+    assert default.value.dtype == np.float32
+    assert not default.value.any()
+    assert "g_in1" in mapped.static_labels
+    assert len([message for message in warnings if "g_in1" in message]) == 1
+
+
+def test_signal_and_parameter_alias_resolve_to_the_source_object(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Direct hits and string alternatives hand back the provided source objects."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    n_steps = 3
+    data_dict = {signal.label: signal for signal in _inputs(n_steps)}
+    keep = AresParameter(label="g_param_keep", value=np.array(2.0, dtype=np.float32))
+    alias_source = AresParameter(
+        label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
+    )
+
+    mapped_signals = sim_unit._map_sim_input_data(
+        data_dict=data_dict,
+        time_steps=n_steps,
+        timestamps=np.arange(n_steps, dtype=np.float32),
+    ).signals
+    mapped_parameters = sim_unit._map_sim_input_parameters(
+        parameter_dict={"g_param_keep": keep, "param_arr_source": alias_source}
+    )
+
+    assert mapped_signals["g_in1"] is data_dict["g_in1"]
+    assert mapped_signals["g_alias_in"] is data_dict["g_scalar_in"]
+    assert mapped_parameters["g_param_keep"] is keep
+    assert mapped_parameters["g_param_arr"] is alias_source
+
+
+def test_parameter_constant_alternative_has_the_dd_dtype_and_values(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Array constants keep their values and are cast to the DD dtype."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    sim_unit._dd.parameters["g_param_arr"].mapping_alternatives = [[1, 2, 3]]
+
+    mapped = sim_unit._map_sim_input_parameters(parameter_dict={})
+
+    np.testing.assert_array_equal(
+        mapped["g_param_arr"].value, np.array([1, 2, 3], dtype=np.uint32)
+    )
+    assert mapped["g_param_arr"].value.dtype == np.uint32
+
+
+def test_scalar_constant_alternative_fills_an_array_parameter(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A scalar constant for an array parameter is written to every element."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    sim_unit._dd.parameters["g_param_arr"].mapping_alternatives = [5]
+
+    sim_unit.run(data=_inputs(n_steps=3), parameters=[])
+
+    assert list(sim_unit._dll_interface["g_param_arr"]) == [5, 5, 5]
+
+
+def test_unmapped_parameter_gets_no_value_and_warns_once(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Parameters without source and alternative are skipped, not defaulted to 0."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    warnings: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
+    source = AresParameter(
+        label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
+    )
+
+    mapped = sim_unit._map_sim_input_parameters(
+        parameter_dict={"param_arr_source": source}
+    )
+
+    assert set(mapped) == {"g_param_const", "g_param_arr"}
+    unmapped_warnings = [message for message in warnings if "g_param_keep" in message]
+    assert len(unmapped_warnings) == 1
+
+
+def test_run_keeps_initial_value_of_unmapped_parameter(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Only mapped parameters are written, the others keep the unit's initial value."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    warnings: list[str] = []
+    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
+    source = AresParameter(
+        label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
+    )
+
+    sim_unit.run(data=_inputs(n_steps=3), parameters=[source])
+
+    assert sim_unit._dll_interface["g_param_keep"].value == 1.0
+    assert sim_unit._dll_interface["g_param_const"].value == 3.5
+    assert list(sim_unit._dll_interface["g_param_arr"]) == [1, 2, 3]
+    assert any("g_param_keep" in message for message in warnings)
+
+
 def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_sim_unit):
     """The C bindings must carry write_once for static 'in' signals only."""
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit, force="crunner")
@@ -288,6 +423,71 @@ def test_c_runner_casts_aliased_input_to_each_dd_dtype(
     results = _run(monkeypatch, tmp_path, built_sim_unit, force="crunner", n_steps=11)
     expected = (np.arange(11, dtype=np.int32) % 3).astype(np.float32)
     np.testing.assert_array_equal(results["g_alias_out"], expected)
+
+
+def test_input_keys_list_inputs_and_string_alternatives(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Lookup keys cover in/inout signals and string aliases, never outputs."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+
+    assert sim_unit.input_keys("signals") == [
+        "g_in1",
+        "g_in2",
+        "g_alias_in",
+        "g_scalar_in",
+        "g_arr_in",
+        "g_inout",
+    ]
+    assert sim_unit.input_keys("parameters") == [
+        "g_param_keep",
+        "g_param_const",
+        "g_param_arr",
+        "param_arr_source",
+    ]
+
+
+def test_write_to_dll_skips_output_signals(monkeypatch, tmp_path, built_sim_unit):
+    """Output signals must never be written into the simulation unit's globals."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    output = AresSignal(
+        label="g_out1",
+        value=np.array([9.0], dtype=np.float64),
+        timestamps=np.zeros(1, dtype=np.float32),
+    )
+
+    sim_unit._write_base_elements_to_dll(
+        base_element_dict={"g_out1": output},
+        dd_scope=sim_unit._dd.signals,
+        time_step_idx=0,
+    )
+
+    assert sim_unit._dll_interface["g_out1"].value == 0.0
+
+
+def test_run_does_not_change_dtype_of_provided_signals_and_parameters(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Casting to the DD dtypes must happen on copies, not on the caller's objects."""
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
+    n_steps = 3
+    timestamps = np.arange(n_steps, dtype=np.float32)
+    signal_float = AresSignal(
+        label="g_in1", value=np.linspace(0, 1, n_steps), timestamps=timestamps
+    )
+    signal_int = AresSignal(
+        label="g_scalar_in",
+        value=np.arange(n_steps, dtype=np.int64),
+        timestamps=timestamps,
+    )
+    parameter = AresParameter(label="g_param_keep", value=np.array(2.0))
+
+    sim_unit.run(data=[signal_float, signal_int], parameters=[parameter])
+
+    assert signal_float.value.dtype == np.float64
+    assert signal_int.value.dtype == np.int64
+    assert parameter.value.dtype == np.float64
+    assert sim_unit._dll_interface["g_param_keep"].value == 2.0
 
 
 def test_input_typecast_does_not_mutate_aliased_source(
@@ -722,6 +922,22 @@ def test_forced_runner_without_compiler_raises(
         )
     assert "requires the C simulation runner" in caplog.text
     assert "could not be built" in caplog.text
+
+
+def test_missing_dd_variables_raise_listing_all_of_them(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A DD variable the library does not export must fail on construction."""
+    dd = json.loads(json.dumps(DD))
+    dd["signals"]["g_missing_in"] = {"type": "in", "datatype": "float", "size": []}
+    dd["signals"]["g_missing_out"] = {"type": "out", "datatype": "float", "size": []}
+    dd_path = built_sim_unit.with_suffix(".dd.json")
+    dd_path.write_text(json.dumps(dd))
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+
+    with pytest.raises(ValueError, match=r"g_missing_in, g_missing_out"):
+        SimUnit(file_path=built_sim_unit, dd_path=dd_path)
 
 
 @pytest.mark.skipif(

@@ -29,9 +29,9 @@
             "problemMatcher": []
         },
         {
-            "label": "clean-light",
+            "label": "clean",
             "type": "shell",
-            "command": "make clean-light",
+            "command": "make clean",
             "problemMatcher": []
         }
     ]

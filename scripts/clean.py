@@ -36,7 +36,7 @@ from pathlib import Path
 
 from typeguard import typechecked
 
-from ares.utils.cache import SIM_RUNNER_LIBRARY_PREFIX, ares_cache_dir
+from ares.utils.cache import ares_cache_dir
 
 
 @typechecked
@@ -98,23 +98,12 @@ def clean_generated_files(root: Path) -> int:
 
 
 @typechecked
-def clean_sim_runner_cache() -> int:
-    """Remove cached simulation runner libraries and return the number of removed paths."""
-    cache_dir = ares_cache_dir()
-    if not cache_dir.is_dir():
-        return 0
-    return sum(
-        int(remove_path(path))
-        for path in cache_dir.glob(f"{SIM_RUNNER_LIBRARY_PREFIX}*")
-    )
-
-
-@typechecked
 def main() -> int:
     """Prompt for confirmation and remove generated project files."""
+    cache_dir = ares_cache_dir()
     answer = input(
         "WARNING: This will permanently delete generated files, caches, logs, "
-        "and the cached simulation runner library. Continue? [y/n] "
+        f"and the ARES cache directory '{cache_dir}'. Continue? [y/n] "
     )
     if answer.strip().lower() != "y":
         print("Clean cancelled.")
@@ -122,7 +111,7 @@ def main() -> int:
 
     root = Path(__file__).resolve().parents[1]
     removed = clean_generated_files(root)
-    removed += clean_sim_runner_cache()
+    removed += int(remove_path(cache_dir))
     print(f"Project cleaned successfully. Removed {removed} paths.")
     return 0
 

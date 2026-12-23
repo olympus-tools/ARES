@@ -99,6 +99,23 @@ def test_log_level_is_respected(caplog):
     assert "This is a warning message." in caplog.text
 
 
+def test_logfile_defaults_to_ares_cache(monkeypatch, tmp_path):
+    """
+    Tests that log files are written below the ARES cache directory when no
+    log directory is given.
+
+    Args:
+        monkeypatch: pytest fixture to set environment variables.
+        tmp_path (Path): pytest fixture providing a temporary directory.
+    """
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path))
+    log_name = "ares.test_logfile_defaults_to_ares_cache"
+    logger = create_logger(log_name)
+    logger.warning("Test message to create the default logfile.")
+
+    assert (tmp_path / "logs" / f"{log_name}.log").exists()
+
+
 def test_logfile_creation(tmp_path):
     """
     Tests that create_logger writes log files into the requested logdir.
@@ -112,5 +129,5 @@ def test_logfile_creation(tmp_path):
     logger.info(
         "This is a test message to create the corresponding logfile for testing."
     )
-    logfile = tmp_path / "ares_log" / f"{log_name}.log"
+    logfile = tmp_path / "ares_logs" / f"{log_name}.log"
     assert logfile.exists()
