@@ -7,7 +7,6 @@
     "editor.formatOnSave": true
   },
   "files.associations": {
-    "*.instructions.md": "markdown",
     ".coveragerc": "ini"
   },
   "[python]": {

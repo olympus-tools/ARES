@@ -10,14 +10,25 @@ description: >-
 ## ARES Code Review
 
 Systematic review of code for bugs, regressions, and compliance with ARES
-project best practices and olympus tools conventions.
+project conventions.
+
+## Canonical References
+
+Read and apply the project's canonical documentation:
+
+- [AGENTS.md](../../../AGENTS.md): Python, testing, and Markdown conventions.
+- [CONTRIBUTING.md](../../../CONTRIBUTING.md): setup, test commands, PR
+  process, commits, and the Python license header.
+
+When reporting a finding, cite the relevant `AGENTS.md` or `CONTRIBUTING.md`
+section.
 
 ## Review Focus
 
 - Finding bugs, regressions, and edge cases
 - Explaining tradeoffs clearly
 - Suggesting changes without making direct edits
-- Code quality and best practices
+- Compliance with `AGENTS.md` and `CONTRIBUTING.md`
 - Performance implications
 - Security concerns
 
@@ -46,7 +57,8 @@ This skill performs a read-only review:
 Determine what to review using one of these approaches:
 
 **A. Branch-Based Review (Recommended for PRs)**
-1. Check git for changed files on current branch:
+
+1. Check git for changed files on the current branch:
    ```bash
    git diff --name-only origin/master...HEAD
    ```
@@ -54,7 +66,7 @@ Determine what to review using one of these approaches:
    ```bash
    git diff --name-only --cached  # for staged files
    ```
-2. Filter for relevant file types (*.py, *.json, *.md, Makefile)
+2. Filter for relevant file types (`.py`, `.json`, `.md`, `Makefile`)
 3. Review only the changed files
 
 **Note**: This repository uses `master` as the main branch, not `main`.
@@ -65,60 +77,71 @@ For branch-based reviews, gather change statistics early with
 `git diff --shortstat origin/master...HEAD` when shell access is available.
 
 **B. Explicit Scope**
+
 Ask the user which folders or files to review:
-- Specific package (e.g., `ares/`,`test/*`)
+
+- Specific package (for example `ares/` or `test/*`)
 - Individual files
 
 **C. Default Fallback**
+
 If not specified, default to reviewing the current file or directory.
 
 ### Step 2: Scan Files
 
 Use your file search, file read, and grep tools (or an explore subagent if
 available) to locate:
+
 - Python files (`.py`)
 - Makefiles (`Makefile`)
-- Test files (`*_test.py`, `test_*.py`, `test/*.py`)
+- Test files (`test_*.py`, `test/**/*.py`)
 - C files (`.c`, `.h`)
+- Markdown files (`.md`)
+- Configuration and packaging files (`pyproject.toml`, `.coveragerc`)
 
 Start broad: scan the directory structure and changed files first, then
 deep-dive into specific files. Review tests alongside the implementation they
 cover.
 
-### Step 3: Run Compliance Checks
+### Step 3: Apply Canonical Checks
 
-Perform systematic checks based on file type. See **Check Categories** below.
+Load both [AGENTS.md](../../../AGENTS.md) and
+[CONTRIBUTING.md](../../../CONTRIBUTING.md) and check changed files against
+the relevant sections:
 
-**Important**: Load and consult all available language instructions and
-testing instruction files throughout the review:
-- [ARES README](../../../README.md)
-- [python][python-instructions]
-- [markdown][markdown-instructions]
-- [testing-examples][example-test-instructions]
-- [testing-unit][unit-test-instructions]
+- **Python files**: `Python conventions` in `AGENTS.md`, plus the Python
+  license header in `CONTRIBUTING.md`.
+- **Test files**: `Testing`, `Layout and naming`, `Writing tests`, and
+  `Workflow example tests` in `AGENTS.md`.
+- **Markdown files**: `Markdown conventions` in `AGENTS.md`.
+- **Build, packaging, or dependency changes**: `Code Contributions` in
+  `CONTRIBUTING.md`.
 
-When suggesting fixes, point to the relevant examples from the ARES
-instructions, README, or best-practice documentation.
+When suggesting fixes, point to the relevant section or example in `AGENTS.md`,
+`CONTRIBUTING.md`, or existing repository code.
 
 ### Step 4: Generate Report
 
 Produce a structured report with:
+
 - **Major Findings (Mandatory)**: Violations that must be fixed
 - **Minor Findings (Optional)**: Improvements recommended but not blocking
 - **Examples**: Specific fix suggestions with before/after code
 
-Prioritize major findings and group repeated violations together (e.g.,
+Prioritize major findings and group repeated violations together (for example,
 "5 functions missing docstrings").
 
 Format as:
+
 ```markdown
 ## Major Findings
 
 ### [Category] File: path/to/file.ext
 - **Issue**: Description of the problem
 - **Line**: 42 (if applicable)
+- **Rule**: Reference to the relevant `AGENTS.md` or `CONTRIBUTING.md` section
 - **Fix**: Specific remediation steps
-- **Example**: Code snippet showing correct pattern
+- **Example**: Code snippet showing the correct pattern
 
 ## Minor Findings
 
@@ -129,7 +152,7 @@ Format as:
 ### Step 5: Create Summary File (when possible)
 
 When the agent can run read-only git commands and write files, create a
-markdown summary file documenting the review results. This provides a
+Markdown summary file documenting the review results. This provides a
 permanent record for PR reviews and compliance tracking.
 
 If the agent cannot write files (for example, a read-only reviewer
@@ -145,141 +168,15 @@ summary file was written.
    git diff --stat origin/master...HEAD
    git diff --shortstat origin/master...HEAD
    ```
-
-2. **File Organization**: Group changed files by folder/subfolder, such as
-   `test/unit`, `test/examples`, or `ares/interface`.
-
+2. **File Organization**: Group changed files by actual folder, such as
+   `ares/core`, `ares/plugins`, or `test/examples`.
 3. **Complete Findings**: Include all major and minor findings with file
-   references
-
-See **Review Output Format** section below for the complete template.
-
-## Check Categories
-
-This section maps ares skill conventions to review checks.
-
-### Python File Checks
-
-**References**:
-- [Python Best Practices][python-instructions]
-
-Check for compliance with both ARES-specific conventions and general Python
-best practices.
-
-**Major Findings**
-
-1. **Missing docstrings** (ARES Documentation rule)
-  - Check: Public functions/classes without Google-style docstrings
-  - Must include: Args, Returns, Raises sections
-
-2. **Missing type hints** (ARES Typing rule)
-  - Check: Function parameters without type annotations
-  - Must include: Parameter types and return type
-
-3. **Broad exception handling** (ARES Exceptions rule)
-  - Check: `except Exception:` or `except:` without specificity
-  - Must use: Specific exceptions like `ValueError`, `TypeError`
-
-4. **Uncommented code** (ARES Code Documentation Requirements)
-  - Check: Complex logic without inline comments
-  - Must include: Comments explaining non-obvious decisions
-
-**Minor Findings**
-
-1. **Inappropriate .get() usage** (ARES Defensive Programming rule)
-  - Check: `.get()` on internal/validated data structures
-  - Should use: Direct dict access for internal data
-
-### Test File Checks
-
-Reference: [ARES Unit Tests][unit-test-instructions]
-
-**Major Findings**
-
-1. **Missing tests for public functions**
-  - Check: Public functions in module without corresponding tests
-  - Must have: Test cases using `pytest` framework
-
-2. **Tests without descriptive names**
-  - Check: Test names like `test_1`, `test_case`
-  - Must use: Descriptive names like `test_function_returns_expected_value`
-
-**Minor Findings**
-
-1. **Missing test docstrings**
-  - Check: Test methods without docstrings
-  - Should have: Brief docstring explaining what is being tested
-
-2. **Not using mocks for external dependencies**
-  - Check: Tests that import external services without mocking
-  - Should use: `@patch` decorator to mock dependencies
-
-### Markdown File Checks
-
-Reference: GitHub-style admonitions for standalone documentation
-
-For **standalone .md files not included in mkdocs**, only these admonitions
-are valid:
-
-**Valid Admonitions**
-
-1. **NOTE** - Highlights information that users should take into account, even
-   when skimming
-   ```markdown
-   > [!NOTE]
-   > Highlights information that users should take into account, even when
-   > skimming.
-   ```
-
-2. **TIP** - Optional information to help a user be more successful
-   ```markdown
-   > [!TIP]
-   > Optional information to help a user be more successful.
-   ```
-
-3. **IMPORTANT** - Crucial information necessary for users to succeed
-   ```markdown
-   > [!IMPORTANT]
-   > Crucial information necessary for users to succeed.
-   ```
-
-4. **WARNING** - Critical content demanding immediate user attention due to
-   potential risks
-   ```markdown
-   > [!WARNING]
-   > Critical content demanding immediate user attention due to potential
-   > risks.
-   ```
-
-5. **CAUTION** - Negative potential consequences of an action
-   ```markdown
-   > [!CAUTION]
-   > Negative potential consequences of an action.
-   ```
-
-**Major Findings**
-
-1. **Invalid admonition types**
-  - Check: Use of non-standard admonitions (e.g., `DANGER`, `INFO`,
-    `RECOMMENDATION`, `HINT`)
-  - Pattern: `> \[!((?!NOTE|TIP|IMPORTANT|WARNING|CAUTION)\w+)\]`
-  - Must use: Only the 5 valid admonitions listed above
-
-2. **Incorrect admonition syntax**
-  - Check: Missing `!` or incorrect bracket format
-  - Pattern: `> \[(?!!).*\]` or malformed syntax
-  - Must use: Proper GitHub-flavored markdown format `> [!TYPE]`
-
-**Minor Findings**
-
-1. **Inconsistent admonition usage**
-  - Check: Same type of information using different admonition types
-  - Should use: Consistent admonition types for similar contexts
+   references, using the template below.
 
 ## Review Output Format
 
 **IMPORTANT**: When the agent can write files and the user allows it, create a
-markdown file with the review summary using the template below. Otherwise,
+Markdown file with the review summary using the template below. Otherwise,
 present the report in chat.
 
 ### Summary File Template
@@ -307,16 +204,15 @@ Save the review results to a file named `code-review-<branch-name>.md`:
 
 ## Files by Folder
 
-Group files by ares/<folder> and test/<folder>:
+Group files by their source and test folders:
 
-### `folder1/` (X files)
+### `ares/<folder>/` (X files)
 - file1.py
-- file2.bzl
-- BUILD.bazel
+- file2.py
 
-### `folder2/` (Y files)
-- file3.py
-- file4.py
+### `test/<folder>/` (Y files)
+- test_file1.py
+- test_file2.py
 
 ## Review Summary
 
@@ -342,7 +238,8 @@ Group files by ares/<folder> and test/<folder>:
 ### [Category] File: path/to/file.ext
 - **Issue**: Description of the problem
 - **Line**: 42 (if applicable)
-- **Rule**: Reference to ares skill/instruction section (e.g., "ARES rule #3")
+- **Rule**: Reference to the relevant section in `AGENTS.md` or
+  `CONTRIBUTING.md`
 - **Fix**: Specific remediation steps
 - **Example**:
   ```python
@@ -353,7 +250,8 @@ Group files by ares/<folder> and test/<folder>:
 
 ### [Category] File: path/to/file.ext
 - **Issue**: Description
-- **Rule**: Reference to ARES skill/instruction section
+- **Rule**: Reference to the relevant section in `AGENTS.md` or
+  `CONTRIBUTING.md`
 - **Fix**: Brief remediation guidance
 
 ---
@@ -369,19 +267,14 @@ Group files by ares/<folder> and test/<folder>:
 
 - **code-review Skill Version**: [link to commit]
 - **Best Practices Referenced**:
-  - [ARES README](../../../README.md)
-  - [ARES python instructions][python-instructions]
-  - [ARES markdown instructions][markdown-instructions]
-
-[python-instructions]:
-  ../../../.github/instructions/coding-python.instructions.md
-[markdown-instructions]:
-  ../../../.github/instructions/markdown.instructions.md
+  - [AGENTS.md](../../../AGENTS.md)
+  - [CONTRIBUTING.md](../../../CONTRIBUTING.md)
 ````
 
 ## Tools to Use
 
 ### Git Commands for Branch Reviews
+
 ```bash
 # Get files changed on current branch vs master
 git diff --name-only origin/master...HEAD
@@ -407,18 +300,12 @@ git branch --show-current
 ```
 
 ### File Inspection Tools
+
 Use whatever file read, file search, content search, and semantic search tools
 your agent provides:
-- Find Python, test, C, and Make files by pattern.
-- Search for specific patterns (e.g., commented commands, broad exceptions).
+
+- Find Python, test, C, Make, and Markdown files by pattern.
+- Search for specific patterns (for example commented commands, broad
+  exceptions, or missing license headers).
 - Read files in full to inspect them for violations.
 - Use semantic search, when available, to find similar code patterns.
-
-[python-instructions]:
-  ../../../.github/instructions/coding-python.instructions.md
-[markdown-instructions]:
-  ../../../.github/instructions/markdown.instructions.md
-[example-test-instructions]:
-  ../../../.github/instructions/testing-examples.instructions.md
-[unit-test-instructions]:
-  ../../../.github/instructions/testing-unit.instructions.md
