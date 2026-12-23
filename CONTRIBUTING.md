@@ -154,7 +154,7 @@ ARES is organized in four main layers:
 ### 3.2 Where to Make Changes?
 
 - **Adding a new file format?** → Implement a handler in `ares/interface/data/` or `ares/interface/parameter/`
-- **Creating a custom plugin?** → See `ares/plugins/simunit.py` as reference
+- **Creating a custom plugin?** → See `ares/plugins/simunit/simunit.py` as reference
 - **Modifying workflow logic?** → Check `ares/core/pipeline.py` and `ares/core/workflow.py`
 - **Adding new base types?** → Extend `ares/interface/data/signal.py` or `ares/interface/parameter/ares_parameter.py`
 

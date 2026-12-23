@@ -48,7 +48,7 @@ from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
-from ares.plugins.sim_interface import SignalBinding, SimulationRunner
+from ares.plugins.simunit.sim_interface import SignalBinding, SimulationRunner
 from ares.pydantic_models.datadictionary_model import (
     DataDictionaryModel,
     InModel,
