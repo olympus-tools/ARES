@@ -66,7 +66,7 @@ Determine what to review using one of these approaches:
    ```bash
    git diff --name-only --cached  # for staged files
    ```
-2. Filter for relevant file types (`.py`, `.json`, `.md`, `Makefile`)
+2. Filter for relevant file types (`.py`, `.json`, `.md`, `Makefile`, `.c`, `.h`,...)
 3. Review only the changed files
 
 **Note**: This repository uses `master` as the main branch, not `main`.
@@ -124,17 +124,40 @@ When suggesting fixes, point to the relevant section or example in `AGENTS.md`,
 
 Produce a structured report with:
 
-- **Major Findings (Mandatory)**: Violations that must be fixed
-- **Minor Findings (Optional)**: Improvements recommended but not blocking
+- **High Findings**: Must be fixed before the merge
+- **Medium Findings**: Should be fixed before the merge, exceptions need a reason
+- **Low Findings**: Optional improvements, not blocking
 - **Examples**: Specific fix suggestions with before/after code
 
-Prioritize major findings and group repeated violations together (for example,
-"5 functions missing docstrings").
+Classify findings as follows:
+
+- **High**:
+  - Bugs, regressions, crashes, and security problems
+  - Wrong results, especially if the run still reports success
+  - Broad exception handling (`except Exception:` or bare `except:`)
+  - Bug fixes without a regression test
+- **Medium**:
+  - Public functions without tests
+  - Public functions or classes without a docstring, or without its `Args` and
+    `Returns` sections where applicable
+  - Missing type hints (functions returning `None` need no return annotation)
+  - Complex logic without comments explaining non-obvious decisions
+  - External dependencies that are not mocked in unit tests
+  - Missing license header in a Python file
+- **Low**:
+  - Non-descriptive test names such as `test_1` or `test_case`
+  - Tests without a docstring
+  - `.get()` on keys that are guaranteed or already validated
+  - Invalid or inconsistent Markdown admonitions
+  - Other deviations from `AGENTS.md` that do not affect behavior
+
+List findings from high to low and group repeated violations together (for
+example, "5 functions missing docstrings").
 
 Format as:
 
 ```markdown
-## Major Findings
+## High Findings
 
 ### [Category] File: path/to/file.ext
 - **Issue**: Description of the problem
@@ -143,7 +166,12 @@ Format as:
 - **Fix**: Specific remediation steps
 - **Example**: Code snippet showing the correct pattern
 
-## Minor Findings
+## Medium Findings
+
+### [Category] File: path/to/file.ext
+...
+
+## Low Findings
 
 ### [Category] File: path/to/file.ext
 ...
@@ -170,7 +198,7 @@ summary file was written.
    ```
 2. **File Organization**: Group changed files by actual folder, such as
    `ares/core`, `ares/plugins`, or `test/examples`.
-3. **Complete Findings**: Include all major and minor findings with file
+3. **Complete Findings**: Include all high, medium, and low findings with file
    references, using the template below.
 
 ## Review Output Format
@@ -224,16 +252,18 @@ Group files by their source and test folders:
 
 **Compliance Status**:
 - ✅ **Compliant**: N files
-- ⚠️  **Minor Issues**: M files
-- ❌ **Major Issues**: K files
+- 🔴 **High**: H files
+- 🟠 **Medium**: M files
+- 🟡 **Low**: L files
 
 **Finding Summary**:
-- **Major Findings**: N (mandatory fixes)
-- **Minor Findings**: M (optional improvements)
+- **High Findings**: H (must be fixed)
+- **Medium Findings**: M (should be fixed)
+- **Low Findings**: L (optional)
 
 ---
 
-## Major Findings
+## High Findings
 
 ### [Category] File: path/to/file.ext
 - **Issue**: Description of the problem
@@ -246,7 +276,16 @@ Group files by their source and test folders:
   # Correct pattern
   ```
 
-## Minor Findings
+## Medium Findings
+
+### [Category] File: path/to/file.ext
+- **Issue**: Description of the problem
+- **Line**: 42 (if applicable)
+- **Rule**: Reference to the relevant section in `AGENTS.md` or
+  `CONTRIBUTING.md`
+- **Fix**: Specific remediation steps
+
+## Low Findings
 
 ### [Category] File: path/to/file.ext
 - **Issue**: Description
@@ -258,10 +297,11 @@ Group files by their source and test folders:
 
 ## Next Steps
 
-1. [ ] Fix all major findings (mandatory)
-2. [ ] Consider addressing minor findings
-3. [ ] Re-run review after fixes
-4. [ ] Update this document with resolution status
+1. [ ] Fix all high findings
+2. [ ] Fix medium findings or give a reason
+3. [ ] Consider addressing low findings
+4. [ ] Re-run review after fixes
+5. [ ] Update this document with resolution status
 
 ## Review Metadata
 
