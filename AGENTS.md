@@ -16,6 +16,13 @@ Contributor workflow (setup, pull requests, commits, licensing) lives in
   `make format-check` and format with `make format`.
 - Use f-strings for logging messages.
 
+## Make commands
+
+Append `UPGRADE=false` to every `make` command in this file, for example
+`make format-check UPGRADE=false`. Most targets sync the environment first and
+would otherwise upgrade all dependencies and change `uv.lock`. Only omit it when
+the user explicitly asks for a dependency upgrade.
+
 ## Python conventions
 
 - Use descriptive names and type hints for functions.
@@ -23,7 +30,10 @@ Contributor workflow (setup, pull requests, commits, licensing) lives in
   `dict[str, int]`, `tuple[int, ...]`). Use `typing` only when no suitable
   built-in exists (`Callable`, `TypeVar`, `Protocol`, `Any`, `ClassVar`).
 - Omit return annotations for functions that return `None`.
-- Decorate functions and methods with `@typechecked`.
+- Decorate functions and methods with `@typechecked`, imported from
+  `ares.utils.typechecked_dev` as shown below. Do not import it from `typeguard`
+  directly, otherwise `ARES_DISABLE_TYPEGUARD=1` has no effect. Place it below
+  `@error_msg` or `@safely_run`, so type errors are handled as well.
 - Use Pydantic models for structured input validation.
 - Use Google-style docstrings with `Args` and `Returns` sections. Do not
   document raised errors (no `Raises` section).
@@ -42,30 +52,55 @@ Contributor workflow (setup, pull requests, commits, licensing) lives in
 - Prefer list comprehensions over building lists with `append` loops.
 - Use sets for membership checks and uniqueness when order is not needed.
 - Consider Numba (`@jit`/`@njit`) for heavy numerical loops and NumPy code;
-  keep JIT-compiled functions Numba-compatible.
+  keep JIT-compiled functions Numba-compatible. See the
+  [Numba performance tips](https://numba.readthedocs.io/en/stable/user/performance-tips.html)
+  and `ares/interface/data/ares_signal.py` for existing usage.
 
 Example:
 
 ```python
-from typeguard import typechecked
+from ares.utils.decorators import error_msg, safely_run
+from ares.utils.logger import create_logger
+from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
-from ares.utils.decorators import safely_run
+logger = create_logger(name=__name__)
 
 
+@error_msg(
+    exception_msg="Scaling failed.",
+    exception_map={ValueError: "The scaling factor must be positive."},
+    log=logger,
+    include_args=["factor"],
+)
 @typechecked
-@safely_run(default_return=float("nan"), exception_msg="Calculation failed.")
-def calculate(value: int) -> float:
-    """Calculate a value.
+def scale(value: float, factor: float) -> float:
+    """Scale a value. Errors are logged and raised again.
 
     Args:
-        value (int): Input value.
+        value (float): Input value.
+        factor (float): Positive scaling factor.
 
     Returns:
-        float: Calculated result.
+        float: Scaled value.
     """
-    if value < 0:
-        raise ValueError("value must be non-negative")
-    return float(value) * 2.0
+    if factor <= 0:
+        raise ValueError("factor must be positive")
+    return value * factor
+
+
+@safely_run(default_return=None, exception_msg="Reading failed.", log=logger)
+@typechecked
+def read_optional_text(file_path: str) -> str | None:
+    """Read an optional file. Errors are logged and the default is returned.
+
+    Args:
+        file_path (str): Path to the text file.
+
+    Returns:
+        str | None: File content, or `None` if it cannot be read.
+    """
+    with open(file_path, encoding="utf-8") as file:
+        return file.read()
 ```
 
 ## Testing
@@ -74,18 +109,21 @@ def calculate(value: int) -> float:
 
 - Create or sync the environment with `make setup-venv`
   (`uv sync --all-extras`).
-- Run the full suite with `make test-requirements` (equivalent to
-  `uv run pytest`, or `pytest` when the virtual environment is activated).
+- Run all unit tests with `make test-requirements`.
 - Fast feedback loop for one module: `pytest test/<path/to/test>.py` with an
   activated virtual environment, or `uv run pytest test/<path/to/test>.py`
   otherwise.
 - Run coverage with `make test-coverage` (`.coveragerc` enforces
   `fail_under = 77`, branch coverage for `ares`, HTML and terminal reports).
 - Example tests are excluded by default
-  (`addopts = ["--ignore=test/examples"]`). Run them with `make test-examples`
-  (builds `examples/sim_unit` first) or `uv run pytest test/examples`.
+  (`addopts = ["--ignore=test/examples"]`). Run them with
+  `make test-examples` (builds `examples/sim_unit` first).
 - Generate an annotated coverage report with
-  `uv run pytest --cov --cov-report=annotate:cov_annotate`.
+  `uv run pytest --cov --cov-report=annotate:cov_annotate`. In `cov_annotate/`,
+  lines starting with `!` are not covered.
+- Limit the report to one module and its tests with
+  `uv run pytest test/utils/test_decorators.py --cov=ares.utils.decorators
+  --cov-report=annotate:cov_annotate`.
 
 ### Layout and naming
 
@@ -110,6 +148,7 @@ def calculate(value: int) -> float:
 - Cover positive, negative, and edge cases (empty inputs, invalid types,
   boundary values) for critical functions.
 - Follow Arrange-Act-Assert and keep each test focused on one behavior.
+- Check expected exceptions with `pytest.raises` and log output with `caplog`.
 - Assert exact values where practical; otherwise use `pytest.approx` or an
   explicit tolerance.
 - Keep tests independent, deterministic, and offline; avoid network access,
@@ -125,6 +164,30 @@ def calculate(value: int) -> float:
 - Aim for full line coverage of changed code; new features must keep overall
   coverage stable or improving. Use `pragma: no cover` only for genuinely
   unreachable code.
+
+Example:
+
+```python
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from asammdf.blocks.utils import MdfException
+
+from ares.interface.data.mf4_handler import MF4Handler
+
+
+# TEST: MF4Handler error handling
+@patch("ares.interface.data.mf4_handler.MDF", side_effect=MdfException("corrupted"))
+def test_mf4handler_raises_on_corrupted_file(mock_mdf):
+    """Errors of the external reader are propagated.
+
+    Args:
+        mock_mdf (Mock): Patched asammdf reader.
+    """
+    with pytest.raises(MdfException):
+        MF4Handler(file_path=Path("corrupted.mf4"))
+```
 
 ### Workflow example tests
 

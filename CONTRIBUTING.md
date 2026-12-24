@@ -58,18 +58,14 @@ To set up your development environment:
 
 ### 1.2 Running Tests
 
-Create or sync the virtual environment with `make setup-venv`, then activate it
-(see above). Before submitting your changes, ensure all tests pass:
+Create the virtual environment with `make setup-venv` (see above). Before
+submitting your changes, ensure all tests pass:
 
 ```bash
-# Run all tests
+# Run all unit tests
 make test-requirements
-# alternatively, when .venv is activated: pytest
-# alternatively, without activating .venv: uv run pytest
 
-# Run a specific test file (activated .venv)
-pytest test/utils/test_logger.py
-# Run a specific test file without activation
+# Run a specific test file
 uv run pytest test/utils/test_logger.py
 
 # Run tests with coverage report
