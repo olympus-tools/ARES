@@ -26,6 +26,7 @@ UPGRADE ?= true
 LOCKED ?= false
 REINSTALL_PACKAGE ?=
 LICENSE_ENV := .venv-licenses
+EXECUTABLE_ENV := .venv-executable
 
 # Run targets in order, even with `make -j`. Otherwise `make release` could ask for
 # the upload before the checks and builds are finished.
@@ -82,7 +83,8 @@ format-check: setup-venv
 .PHONY: build-executable
 build-executable: setup-venv
 	@echo "Building executable with PyInstaller..."
-	uv run pyinstaller \
+	@UV_PROJECT_ENVIRONMENT=$(EXECUTABLE_ENV) uv sync --locked --no-dev --extra executable --quiet
+	UV_PROJECT_ENVIRONMENT=$(EXECUTABLE_ENV) uv run --locked --no-sync pyinstaller \
 		--onefile \
 		--name ares \
 		--paths . \
