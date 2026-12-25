@@ -32,7 +32,7 @@ limitations under the License:
 """
 
 from pathlib import Path
-from typing import override
+from typing import Any, override
 
 import numpy as np
 from dcmi.core.dcmi import DCMI
@@ -95,11 +95,25 @@ class DCMHandler(DCMI, AresParamInterface):
     def _save(self, output_path: Path, **kwargs) -> None:
         """Write parameters to dcm file.
 
+        Parameters without a DCM keyword, for example those added with `add`, get one
+        that matches their value and axes.
+
         Args:
             output_path (Path): Absolute path where the dcm file should be written.
             **kwargs (Any): Additional format-specific arguments:
                 - meta_data (dict[str, str]): Full metadata dict containing information for handler.
         """
+        axis_labels = {
+            parameter.get(name_breakpoints)
+            for parameter in self.parameter.values()
+            for name_breakpoints in ("name_breakpoints_1", "name_breakpoints_2")
+        }
+        for label, parameter in self.parameter.items():
+            if parameter.get("dcm_keyword") is None:
+                parameter["dcm_keyword"] = DCMHandler._derive_dcm_keyword(
+                    parameter=parameter, is_axis=label in axis_labels
+                )
+
         meta_data = kwargs.get("meta_data", {})
         self.write(output_path, meta_data=meta_data)
         logger.info(f"Successfully saved dcm parameter file: {output_path.resolve()}")
@@ -166,18 +180,28 @@ class DCMHandler(DCMI, AresParamInterface):
                 for parameter_name, parameter_value in parameter_tmp.items()
             ]
         else:
-            result = [
-                AresParameter(
-                    label=parameter_name,
-                    value=np.array(parameter_value.get("value", 0.0)).T,
-                    name_breakpoints_1=parameter_value.get("name_breakpoints_2", None),
-                    name_breakpoints_2=parameter_value.get("name_breakpoints_1", None),
-                    source="ARES_DEFAULT_SOURCE",
-                    description=parameter_value.get("description", None),
-                    unit=parameter_value.get("unit", None),
+            result = []
+            for parameter_name, parameter_value in parameter_tmp.items():
+                value = np.array(parameter_value.get("value", 0.0))
+                name_breakpoints_1 = parameter_value.get("name_breakpoints_1", None)
+                name_breakpoints_2 = parameter_value.get("name_breakpoints_2", None)
+                if value.ndim == 2:
+                    value = value.T
+                    name_breakpoints_1, name_breakpoints_2 = (
+                        name_breakpoints_2,
+                        name_breakpoints_1,
+                    )
+                result.append(
+                    AresParameter(
+                        label=parameter_name,
+                        value=value,
+                        name_breakpoints_1=name_breakpoints_1,
+                        name_breakpoints_2=name_breakpoints_2,
+                        source="ARES_DEFAULT_SOURCE",
+                        description=parameter_value.get("description", None),
+                        unit=parameter_value.get("unit", None),
+                    )
                 )
-                for parameter_name, parameter_value in parameter_tmp.items()
-            ]
 
         return result if result else None
 
@@ -209,3 +233,41 @@ class DCMHandler(DCMI, AresParamInterface):
                 "unit": param.unit,
                 "value": param.value.tolist(),
             }
+
+    @staticmethod
+    @typechecked
+    def _derive_dcm_keyword(parameter: dict[str, Any], is_axis: bool) -> str:
+        """Derive the DCM keyword from the value and axes of a parameter.
+
+        Curves and maps are written as GRUPPENKENNLINIE and GRUPPENKENNFELD, which
+        refer to separate axes. KENNLINIE and KENNFELD are used if the axes were
+        created by DCMI for a curve or map that contains its own axes.
+
+        Args:
+            parameter (dict[str, Any]): Parameter in the internal dictionary format.
+            is_axis (bool): Whether another parameter uses this parameter as axis.
+
+        Returns:
+            str: The DCM keyword.
+        """
+        value = parameter["value"]
+        axes = [
+            parameter[name_breakpoints]
+            for name_breakpoints in ("name_breakpoints_1", "name_breakpoints_2")
+            if parameter.get(name_breakpoints) is not None
+        ]
+
+        if not isinstance(value, list):
+            return "TEXTSTRING" if isinstance(value, str) else "FESTWERT"
+        if is_axis:
+            return "STUETZSTELLENVERTEILUNG"
+
+        ndim = np.ndim(value)
+        if ndim > 2:
+            raise ValueError(f"DCM does not support values with {ndim} dimensions.")
+        if len(axes) != ndim:
+            return "FESTWERTEBLOCK"
+
+        keyword = "KENNLINIE" if ndim == 1 else "KENNFELD"
+        has_own_axes = all("_static_breakpoints_" in axis for axis in axes)
+        return keyword if has_own_axes else f"GRUPPEN{keyword}"

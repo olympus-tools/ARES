@@ -13,7 +13,7 @@ FUNKTIONEN
     FKT Motorsteuergeraet "Engine Control Unit SW V1.2" "Function block for engine control"
 END
 
-GRUPPENKENNLINIE Drosselklappe_Kennlinie 19
+GRUPPENKENNLINIE Drosselklappe_Kennlinie 14
     LANGNAME "Drehmomentkennlinie in Abhaengigkeit des Drosselklappenwinkels"
     FUNKTION Motorsteuergeraet
     EINHEIT_X "deg"
@@ -21,12 +21,10 @@ GRUPPENKENNLINIE Drosselklappe_Kennlinie 19
 * SSTX     Drosselklappe_Struktur_Y
     ST/X    -20.0    -15.0    -10.0    -5.0    0.0    5.0
     ST/X    10.0    15.0    20.0    25.0    30.0    35.0
-    ST/X    40.0    45.0    50.0    55.0    60.0    65.0
-    ST/X    70.0
+    ST/X    40.0    45.0
     WERT    -4    -4    -2    0    1    2
     WERT    3    3    4    4    4    4
-    WERT    5    6    8    10    12    14
-    WERT    15
+    WERT    5    6
 END
 
 GRUPPENKENNFELD Ladedruck_Kennfeld 11 14

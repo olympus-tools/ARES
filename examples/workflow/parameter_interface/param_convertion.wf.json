@@ -11,5 +11,18 @@
         "mode": "write",
         "parameter": ["parameterset_in_1"],
         "output_format": "json"
+    },
+    "parameterset_in_2": {
+        "type": "parameter",
+        "mode": "read",
+        "file_path": [
+            "../../parameter/parameterset_example_1.json"
+        ]
+    },
+    "parameterset_out_2": {
+        "type": "parameter",
+        "mode": "write",
+        "parameter": ["parameterset_in_2"],
+        "output_format": "dcm"
     }
 }

@@ -268,19 +268,20 @@ python -m ares pipeline \
 ### 3.2. Parameter Conversion
 
 *   **Workflow**: `examples/workflow/parameter_interface/param_convertion.wf.json`
-*   **Purpose**: Convert parameters from DCM format to JSON format.
+*   **Purpose**: Convert parameters from DCM format to JSON format and from JSON format to DCM format.
 *   **Key Concepts**:
-    *   Reading DCM parameter files.
-    *   Writing parameters in JSON format.
+    *   Reading DCM and JSON parameter files.
+    *   Writing parameters in JSON and DCM format.
     *   Format conversion for better interoperability.
 
 ```mermaid
 flowchart LR
     parameterset_in_1(parameterset_in_1) --> parameterset_out_1(parameterset_out_1)
+    parameterset_in_2(parameterset_in_2) --> parameterset_out_2(parameterset_out_2)
 
     classDef Parameters color:#a44300, stroke:#a44300;
 
-    class parameterset_in_1,parameterset_out_1 Parameters;
+    class parameterset_in_1,parameterset_out_1,parameterset_in_2,parameterset_out_2 Parameters;
 ```
 
 **Run via CLI:**

@@ -379,7 +379,7 @@ class ParameterElement(BaseElement):
     file_path: list[Path] | None = []
     parameter: list[str] | None = []
     label_filter: list[str] | None = None
-    transpose: bool | None = False
+    transpose: bool | None = None
     output_format: ParameterFormat | None = None
 
     @model_validator(mode="after")

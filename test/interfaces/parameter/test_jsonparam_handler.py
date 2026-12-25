@@ -32,6 +32,7 @@ limitations under the License:
 """
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -39,6 +40,8 @@ import pytest
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.jsonparam_handler import JSONParamHandler
+
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "parameter"
 
 
 @pytest.fixture(autouse=True)
@@ -102,6 +105,14 @@ class TestJSONParamHandlerGet:
         handler = JSONParamHandler(file_path=_write_json(tmp_path, data))
         assert handler.get(label_filter=["zzz_no_match"]) is None
 
+    def test_get_transpose_keeps_1d_axis(self, tmp_path):
+        """Only 2D parameters are transposed, a curve keeps its axis."""
+        data = {"curve": {"value": [1.0, 2.0], "name_breakpoints_1": "bp1"}}
+        handler = JSONParamHandler(file_path=_write_json(tmp_path, data))
+        result = handler.get(transpose=True)
+        assert result[0].name_breakpoints_1 == "bp1"
+        assert result[0].name_breakpoints_2 is None
+
     def test_get_transpose(self, tmp_path):
         data = {
             "map": {
@@ -118,6 +129,24 @@ class TestJSONParamHandlerGet:
         )
         assert parameter.name_breakpoints_1 == "bp2"
         assert parameter.name_breakpoints_2 == "bp1"
+
+    @pytest.mark.parametrize(
+        "file_name",
+        [
+            "parameterset_example_1.json",
+            "parameterset_example_3.json",
+            "parameterset_example_4.json",
+        ],
+    )
+    def test_get_example_maps_match_axes(self, file_name):
+        """Maps are stored as `value[x][y]`, so their shape matches both axes."""
+        parameters = JSONParamHandler(file_path=EXAMPLES / file_name).get()
+        shapes = {p.label: p.shape for p in parameters}
+        maps = [p for p in parameters if p.name_breakpoints_2 in shapes]
+        assert maps
+        for p in maps:
+            axes = shapes[p.name_breakpoints_1] + shapes[p.name_breakpoints_2]
+            assert p.shape == axes, p.label
 
     def test_get_uses_init_transpose(self, tmp_path):
         data = {"map": {"value": [[1.0, 2.0], [3.0, 4.0]]}}
