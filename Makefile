@@ -94,9 +94,7 @@ build-executable: setup-venv
 		--add-data "ares/plugins/merge/merge.py$(PATHSEP)ares/plugins/merge" \
 		--hidden-import "ares.pydantic_models.datadictionary_model" \
 		--hidden-import "ares.plugins.simunit.sim_interface" \
-		--hidden-import "ares.utils.select_signals_by_source_priority" \
 		--hidden-import "dcmi" \
-		--hidden-import "dcmi.dcmi" \
 		--exclude-module "readline" \
 		ares/__main__.py
 	@contents="$$(uv run --locked --no-sync pyi-archive_viewer -b "dist/ares$(if $(filter windows,$(PLATFORM)),.exe,)")" || { echo "Error: could not inspect the executable archive." >&2; exit 1; }; \
