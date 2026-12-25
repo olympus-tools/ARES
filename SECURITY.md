@@ -4,7 +4,7 @@
 
 We take the security of ARES seriously. If you discover a vulnerability, we ask that you report it to us **responsibly and confidentially**. Please **do not** create a public GitHub issue for security-related matters.
 
-Instead, please send an email with the following information to TODO: **your-email@example.com**:
+Instead, please report it privately via [GitHub Private Vulnerability Reporting](https://github.com/olympus-tools/ARES/security/advisories/new) (once enabled in repository settings) with the following information:
 
 * **Description of the vulnerability:** Explain the nature of the security flaw and how it could potentially be exploited.
 * **Steps to reproduce:** Provide clear, step-by-step instructions to reproduce the issue. Include code examples, configurations, or screenshots that can help us understand and verify the problem.
