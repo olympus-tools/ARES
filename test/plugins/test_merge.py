@@ -43,7 +43,7 @@ from ares.interface.data.mf4_handler import MF4Handler
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.jsonparam_handler import JSONParamHandler
-from ares.plugins.merge import (
+from ares.plugins.merge.merge import (
     ares_plugin,
     get_all_hash_combinations,
     get_common_source_hash_combinations,
@@ -168,12 +168,14 @@ def test_ares_plugin_all_mode_creates_parameter_and_data_outputs():
 
     with (
         patch(
-            "ares.plugins.merge.AresParamInterface.cache",
+            "ares.plugins.merge.merge.AresParamInterface.cache",
             {"parameter": parameter_source},
         ),
-        patch("ares.plugins.merge.AresDataInterface.cache", {"data": data_source}),
-        patch("ares.plugins.merge.AresParamInterface.create") as create_parameter,
-        patch("ares.plugins.merge.AresDataInterface.create") as create_data,
+        patch(
+            "ares.plugins.merge.merge.AresDataInterface.cache", {"data": data_source}
+        ),
+        patch("ares.plugins.merge.merge.AresParamInterface.create") as create_parameter,
+        patch("ares.plugins.merge.merge.AresDataInterface.create") as create_data,
     ):
         ares_plugin(plugin_input)
 
@@ -227,10 +229,10 @@ def test_ares_plugin_handles_duplicate_options(allow_duplicates, expected_signal
     )
 
     with (
-        patch("ares.plugins.merge.AresParamInterface.cache", parameter_sources),
-        patch("ares.plugins.merge.AresDataInterface.cache", data_sources),
-        patch("ares.plugins.merge.AresParamInterface.create") as create_parameter,
-        patch("ares.plugins.merge.AresDataInterface.create") as create_data,
+        patch("ares.plugins.merge.merge.AresParamInterface.cache", parameter_sources),
+        patch("ares.plugins.merge.merge.AresDataInterface.cache", data_sources),
+        patch("ares.plugins.merge.merge.AresParamInterface.create") as create_parameter,
+        patch("ares.plugins.merge.merge.AresDataInterface.create") as create_data,
     ):
         ares_plugin(plugin_input)
 
@@ -285,7 +287,7 @@ def test_ares_plugin_merged_data_object_respects_duplicate_options(
     )
 
     with (
-        patch("ares.plugins.merge.AresDataInterface.cache", data_cache),
+        patch("ares.plugins.merge.merge.AresDataInterface.cache", data_cache),
         patch.dict(AresDataInterface._handlers, {".mf4": MF4Handler}),
     ):
         ares_plugin(plugin_input)
@@ -319,9 +321,10 @@ def test_ares_plugin_common_source_mode_uses_common_source_helpers():
 
     with (
         patch(
-            "ares.plugins.merge.get_common_source_hash_combinations", return_value=[]
+            "ares.plugins.merge.merge.get_common_source_hash_combinations",
+            return_value=[],
         ) as get_common,
-        patch("ares.plugins.merge.get_all_hash_combinations") as get_all,
+        patch("ares.plugins.merge.merge.get_all_hash_combinations") as get_all,
     ):
         ares_plugin(plugin_input)
 

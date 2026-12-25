@@ -40,7 +40,7 @@ import pytest
 
 from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
-from ares.plugins.merge import get_common_source_hash_combinations
+from ares.plugins.merge.merge import get_common_source_hash_combinations
 from ares.pydantic_models.workflow_model import DataElement, VStackPatternElement
 from ares.utils.hash import calculate_hash
 

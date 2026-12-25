@@ -46,14 +46,14 @@ import pytest
 
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
-from ares.plugins import simunit as simunit_module
-from ares.plugins.sim_interface import (
+from ares.plugins.simunit import simunit as simunit_module
+from ares.plugins.simunit.sim_interface import (
     GFUNCTYPE,
     SignalBinding,
     SignalListBuffer,
     SimulationRunner,
 )
-from ares.plugins.simunit import SimUnit, _StepProgress
+from ares.plugins.simunit.simunit import SimUnit, _StepProgress
 
 C_SIM_UNIT = r"""
 #include <stdint.h>
@@ -614,7 +614,7 @@ def test_load_recompiles_unusable_cache_without_warning(
     """
     monkeypatch.setenv("ARES_CACHE", str(tmp_path))
     monkeypatch.setenv("ARES_SIM_RUNNER", "crunner")
-    caplog.set_level(logging.DEBUG, logger="ares.plugins.sim_interface")
+    caplog.set_level(logging.DEBUG, logger="ares.plugins.simunit.sim_interface")
     if cached_content is not None:
         SimulationRunner._cached_library_path().write_bytes(cached_content)
 
@@ -677,7 +677,7 @@ def test_compile_handles_timeout(monkeypatch, tmp_path):
 def test_compile_logs_compiler_output_at_info(monkeypatch, tmp_path, caplog):
     """Logs compiler stdout and stderr at INFO when compilation succeeds."""
     monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: "cc"))
-    caplog.set_level(logging.INFO, logger="ares.plugins.sim_interface")
+    caplog.set_level(logging.INFO, logger="ares.plugins.simunit.sim_interface")
 
     def run_compiler(command, **kwargs):
         output_path = Path(command[command.index("-o") + 1])
@@ -701,7 +701,7 @@ def test_compile_logs_compiler_output_at_info(monkeypatch, tmp_path, caplog):
 def test_compile_logs_failure_output_only_once(monkeypatch, tmp_path, caplog):
     """Logs compiler failure output at INFO without repeating it in the warning."""
     monkeypatch.setattr(SimulationRunner, "_get_compiler", staticmethod(lambda: "cc"))
-    caplog.set_level(logging.INFO, logger="ares.plugins.sim_interface")
+    caplog.set_level(logging.INFO, logger="ares.plugins.simunit.sim_interface")
 
     def fail_compilation(command, **kwargs):
         raise subprocess.CalledProcessError(

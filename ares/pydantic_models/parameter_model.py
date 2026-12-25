@@ -43,7 +43,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, RootModel
 
-from ares.plugins.simunit import SimUnit
+from ares.plugins.simunit.simunit import SimUnit
 
 DataType = Enum("DataType", list(SimUnit.DATATYPES.keys()))
 

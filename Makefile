@@ -61,7 +61,7 @@ test-requirements: setup-venv
 
 .PHONY: sim-interface
 sim-interface: setup-venv
-	uv run python -c "from ares.plugins.sim_interface import SimulationRunner; SimulationRunner.load()"
+	uv run python -c "from ares.plugins.simunit.sim_interface import SimulationRunner; SimulationRunner.load()"
 
 .PHONY: test-coverage
 test-coverage: setup-venv
@@ -84,12 +84,12 @@ build-executable: setup-venv
 		--paths . \
 		--paths submodules/dcmi \
 		--copy-metadata ares \
-		--add-data "ares/plugins/simunit.py$(PATHSEP)ares/plugins" \
-		--add-data "ares/plugins/sim_interface.c$(PATHSEP)ares/plugins" \
-		--add-data "ares/plugins/sim_interface.h$(PATHSEP)ares/plugins" \
-		--add-data "ares/plugins/merge.py$(PATHSEP)ares/plugins" \
+		--add-data "ares/plugins/simunit/simunit.py$(PATHSEP)ares/plugins/simunit" \
+		--add-data "ares/plugins/simunit/sim_interface.c$(PATHSEP)ares/plugins/simunit" \
+		--add-data "ares/plugins/simunit/sim_interface.h$(PATHSEP)ares/plugins/simunit" \
+		--add-data "ares/plugins/merge/merge.py$(PATHSEP)ares/plugins/merge" \
 		--hidden-import "ares.pydantic_models.datadictionary_model" \
-		--hidden-import "ares.plugins.sim_interface" \
+		--hidden-import "ares.plugins.simunit.sim_interface" \
 		--hidden-import "ares.utils.select_signals_by_source_priority" \
 		--hidden-import "dcmi" \
 		--hidden-import "dcmi.dcmi" \

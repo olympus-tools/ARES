@@ -107,8 +107,8 @@ include = ["ares*"]
 [tool.setuptools.package-data]
 ares = [
     "py.typed",
-    "plugins/sim_interface.c",
-    "plugins/sim_interface.h",
+    "plugins/simunit/sim_interface.c",
+    "plugins/simunit/sim_interface.h",
 ]
 
 [tool.pytest.ini_options]

@@ -128,14 +128,20 @@ def pipeline(wf_path: Path, output_dir: Path | None, meta_data: dict[str, Any]) 
 
                     if isinstance(plugin_input, SimUnitElement):
                         plugin_input.plugin_path = (
-                            Path(__file__).parent.parent / "plugins" / "simunit.py"
+                            Path(__file__).parent.parent
+                            / "plugins"
+                            / "simunit"
+                            / "simunit.py"
                         )
                         plugin_input.source_priority = list(
                             reversed(wf_element_value.element_workflow)
                         )
                     elif isinstance(plugin_input, MergeElement):
                         plugin_input.plugin_path = (
-                            Path(__file__).parent.parent / "plugins" / "merge.py"
+                            Path(__file__).parent.parent
+                            / "plugins"
+                            / "merge"
+                            / "merge.py"
                         )
                     else:
                         plugin_input.plugin_path = plugin_input.file_path

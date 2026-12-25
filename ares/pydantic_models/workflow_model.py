@@ -34,7 +34,7 @@ limitations under the License:
 import re
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, ClassVar
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     BaseModel,
@@ -44,7 +44,6 @@ from pydantic import (
     ValidationInfo,
     model_validator,
 )
-from typing_extensions import Literal
 
 
 class DataFormat(StrEnum):
@@ -442,7 +441,9 @@ class SimUnitElement(PluginElement):
     )
     type: Literal["sim_unit"] = "sim_unit"
     plugin_path: Path = Field(
-        default_factory=lambda: Path(__file__).parent.parent / "plugins" / "simunit.py"
+        default_factory=lambda: (
+            Path(__file__).parent.parent / "plugins" / "simunit" / "simunit.py"
+        )
     )
     file_path: Path
     stepsize: int
@@ -490,7 +491,9 @@ class MergeElement(PluginElement):
     model_config = ConfigDict(extra="forbid")
     type: Literal["merge"] = "merge"
     plugin_path: Path = Field(
-        default_factory=lambda: Path(__file__).parent.parent / "plugins" / "merge.py"
+        default_factory=lambda: (
+            Path(__file__).parent.parent / "plugins" / "merge" / "merge.py"
+        )
     )
     data: list[str] | None = []
     parameter: list[str] | None = []
