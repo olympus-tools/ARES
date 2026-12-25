@@ -105,6 +105,14 @@ class TestJSONParamHandlerGet:
         handler = JSONParamHandler(file_path=_write_json(tmp_path, data))
         assert handler.get(label_filter=["zzz_no_match"]) is None
 
+    def test_get_transpose_keeps_1d_axis(self, tmp_path):
+        """Only 2D parameters are transposed, a curve keeps its axis."""
+        data = {"curve": {"value": [1.0, 2.0], "name_breakpoints_1": "bp1"}}
+        handler = JSONParamHandler(file_path=_write_json(tmp_path, data))
+        result = handler.get(transpose=True)
+        assert result[0].name_breakpoints_1 == "bp1"
+        assert result[0].name_breakpoints_2 is None
+
     def test_get_transpose(self, tmp_path):
         data = {
             "map": {

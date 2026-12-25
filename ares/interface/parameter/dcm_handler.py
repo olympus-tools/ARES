@@ -166,18 +166,28 @@ class DCMHandler(DCMI, AresParamInterface):
                 for parameter_name, parameter_value in parameter_tmp.items()
             ]
         else:
-            result = [
-                AresParameter(
-                    label=parameter_name,
-                    value=np.array(parameter_value.get("value", 0.0)).T,
-                    name_breakpoints_1=parameter_value.get("name_breakpoints_2", None),
-                    name_breakpoints_2=parameter_value.get("name_breakpoints_1", None),
-                    source="ARES_DEFAULT_SOURCE",
-                    description=parameter_value.get("description", None),
-                    unit=parameter_value.get("unit", None),
+            result = []
+            for parameter_name, parameter_value in parameter_tmp.items():
+                value = np.array(parameter_value.get("value", 0.0))
+                name_breakpoints_1 = parameter_value.get("name_breakpoints_1", None)
+                name_breakpoints_2 = parameter_value.get("name_breakpoints_2", None)
+                if value.ndim == 2:
+                    value = value.T
+                    name_breakpoints_1, name_breakpoints_2 = (
+                        name_breakpoints_2,
+                        name_breakpoints_1,
+                    )
+                result.append(
+                    AresParameter(
+                        label=parameter_name,
+                        value=value,
+                        name_breakpoints_1=name_breakpoints_1,
+                        name_breakpoints_2=name_breakpoints_2,
+                        source="ARES_DEFAULT_SOURCE",
+                        description=parameter_value.get("description", None),
+                        unit=parameter_value.get("unit", None),
+                    )
                 )
-                for parameter_name, parameter_value in parameter_tmp.items()
-            ]
 
         return result if result else None
 
