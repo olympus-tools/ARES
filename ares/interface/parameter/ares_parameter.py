@@ -49,7 +49,8 @@ class AresParameter:
 
     This class provides a unified interface for handling simulation parameters
     that can be scalar values, 1D arrays, or 2D arrays. It automatically
-    converts input values to numpy arrays.
+    converts input values to numpy arrays. Maps are stored as `value[x][y]`: the first
+    index belongs to `name_breakpoints_1`, the second one to `name_breakpoints_2`.
 
     Attributes:
         label (str): Name or identifier of the parameter (required).
