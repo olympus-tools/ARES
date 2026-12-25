@@ -1,7 +1,4 @@
 {
-  "chat.instructionsFilesLocations": {
-    ".github/instructions": true
-  },
   "files.eol": "\n",
   "files.insertFinalNewline": true,
   "files.trimTrailingWhitespace": true,
@@ -10,7 +7,6 @@
     "editor.formatOnSave": true
   },
   "files.associations": {
-    "*.instructions.md": "markdown",
     ".coveragerc": "ini"
   },
   "[python]": {

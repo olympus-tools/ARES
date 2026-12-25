@@ -58,28 +58,39 @@ To set up your development environment:
 
 ### 1.2 Running Tests
 
-Before submitting your changes, ensure all tests pass:
+Create the virtual environment with `make setup-venv` (see above). Before
+submitting your changes, ensure all tests pass:
 
 ```bash
-# Run all tests
-pytest
+# Run all unit tests
+make test-requirements
+
+# Only a few files changed: run the affected test files directly with pytest
+# (without "uv run" if the virtual environment is activated)
+uv run pytest test/utils/test_logger.py test/utils/test_decorators.py
 
 # Run tests with coverage report
-pytest --cov=ares --cov-report=html
+make test-coverage
 
-# Run specific test file
-pytest test/utils/test_logger.py
+# Run workflow example tests (excluded from the default run)
+make test-examples
 ```
+
+Coverage is configured in `.coveragerc` with branch coverage for `ares` and a
+minimum total coverage (`fail_under = 77`). See [AGENTS.md](AGENTS.md#testing)
+for the full testing conventions.
 
 **Where to place tests:**
 - Unit tests go in `test/` directory, mirroring the structure of `ares/`
 - Example: Tests for `ares/utils/logger.py` → `test/utils/test_logger.py`
-- Integration tests for examples → `test/examples/`
+- Integration tests for examples → `test/examples/` (excluded by default;
+  run with `make test-examples`)
 
 **Test requirements:**
 - All new features must include tests
 - Bug fixes should include a test that catches the bug
-- Aim for high test coverage on critical code paths
+- Keep overall coverage stable or improving; aim for high coverage on
+  critical code paths
 
 ---
 
@@ -99,7 +110,7 @@ Before you start coding, please create a new issue for your planned work. This h
 **Before submitting a pull request:**
 
 1.  **Fork the repository** and create a new branch from `master`. The branch name should be linked to your issue (e.g., `fix-issue-123` or `feature-124`).
-2.  **Make your changes.** Ensure your code is well-commented and follows our coding style defined in `.github/instructions/` (e.g., `coding-python.instructions.md` for Python files, `markdown.instructions.md` for Markdown).
+2.  **Make your changes.** Ensure your code is well-commented and follows the conventions in [AGENTS.md](AGENTS.md) and the [Python license header](#python-license-header).
 3.  **Format your code** using `make format`. Verify formatting compliance with `make format-check` before committing.
 4.  **Test your changes.** Verify that your code works as expected and doesn't introduce any new bugs.
 5.  **Check third-party licenses.** If you added or modified runtime dependencies in `pyproject.toml`, run:
@@ -121,6 +132,8 @@ Before you start coding, please create a new issue for your planned work. This h
 * Reference the related issue by number (e.g., `Closes #123`).
 * Provide a detailed description of your changes.
 * Explain the motivation behind the change.
+* Add at least one required PR label: `documentation`, `feature`, `bugfix`,
+  or `test`.
 
 ### 2.3 Documentation
 
@@ -164,9 +177,49 @@ ARES is organized in four main layers:
 
 By contributing to ARES, you agree that your contributions will be licensed under the **Apache License 2.0**.
 
-All contributions must include appropriate copyright headers as defined in `.github/instructions/`. Your submissions are understood to be under the same [Apache 2.0 License](LICENSE) that covers the project.
+Your submissions are understood to be under the same [Apache 2.0 License](LICENSE) that covers the project.
 
 For more details, see the [License section in the README](README.md#7-license).
+
+### Python license header
+
+Every Python file except `__init__.py` must start with the following license
+header docstring:
+
+```python
+r"""
+________________________________________________________________________
+|                                                                      |
+|               $$$$$$\  $$$$$$$\  $$$$$$$$\  $$$$$$\                  |
+|              $$  __$$\ $$  __$$\ $$  _____|$$  __$$\                 |
+|              $$ /  $$ |$$ |  $$ |$$ |      $$ /  \__|                |
+|              $$$$$$$$ |$$$$$$$  |$$$$$\    \$$$$$$\                  |
+|              $$  __$$ |$$  __$$< $$  __|    \____$$\                 |
+|              $$ |  $$ |$$ |  $$ |$$ |      $$\   $$ |                |
+|              $$ |  $$ |$$ |  $$ |$$$$$$$$\ \$$$$$$  |                |
+|              \__|  \__|\__|  \__|\________| \______/                 |
+|                                                                      |
+|              Automated Rapid Embedded Simulation (c)                 |
+|______________________________________________________________________|
+
+Copyright 2026 olympus-tools contributors. Third-party licenses are
+listed in THIRD_PARTY_LICENSES.txt, shipped with every release archive.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License:
+
+    https://github.com/olympus-tools/ARES/blob/master/LICENSE
+"""
+```
 
 ### Third-party license obligations at release
 
