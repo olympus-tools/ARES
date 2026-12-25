@@ -175,7 +175,7 @@ For more details, see the [License section in the README](README.md#7-license).
 - **asammdf (LGPL-3.0-or-later):** Keep it unmodified and keep its license text in `THIRD_PARTY_LICENSES.txt`. Verify that recipients can replace it in the one-file executable and can obtain its [source](https://github.com/danielhrisca/asammdf).
 - **SciPy:** Linux wheels bundle OpenBLAS, LAPACK, libgfortran (GPL-3.0-or-later with GCC runtime exception) and libquadmath (LGPL-2.1-or-later). Windows wheels can differ, and `THIRD_PARTY_LICENSES.txt` is generated from the Linux environment only.
 - **Bundled system libraries:** Inspect the PyInstaller archive of each executable (`pyi-archive_viewer`) for libraries such as `libreadline` (GPL). `make build-executable` already fails if `readline` is included.
-- **Dev-only packages** (e.g. matplotlib, PyInstaller, certifi) are not checked. Verify that none of them is included in the final executable.
+- **Dev-only packages** (e.g. matplotlib, pytest) are not part of the executable. `make build-executable` uses a separate environment (`.venv-executable`) with the runtime dependencies and PyInstaller only, and fails if one of the packages in `BUILD_PACKAGES` is included.
 
 ---
 

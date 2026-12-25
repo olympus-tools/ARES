@@ -88,6 +88,9 @@ docs = [
     { name = "sphinx-autodoc-typehints" },
     { name = "sphinxcontrib-mermaid" },
 ]
+executable = [
+    { name = "pyinstaller" },
+]
 release = [
     { name = "build" },
     { name = "furo" },
@@ -113,6 +116,7 @@ test = [
 requires-dist = [
     { name = "ares", extras = ["dev"], marker = "extra == 'release'" },
     { name = "ares", extras = ["docs"], marker = "extra == 'release'" },
+    { name = "ares", extras = ["executable"], marker = "extra == 'dev'" },
     { name = "ares", extras = ["test"], marker = "extra == 'dev'" },
     { name = "asammdf", specifier = ">=8.8.33" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.6.1" },
@@ -129,7 +133,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pip-licenses", marker = "extra == 'release'", specifier = ">=5.5.5" },
     { name = "pydantic", specifier = ">=2.14.4" },
-    { name = "pyinstaller", marker = "extra == 'dev'", specifier = ">=6.22.3" },
+    { name = "pyinstaller", marker = "extra == 'executable'", specifier = ">=6.22.3" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9.2.0" },
     { name = "pytest-cov", marker = "extra == 'test'", specifier = ">=7.1.0" },
     { name = "rich", specifier = ">=15.0.0" },
@@ -141,7 +145,7 @@ requires-dist = [
     { name = "twine", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "typeguard", specifier = ">=4.4.0" },
 ]
-provides-extras = ["test", "dev", "docs", "release", "debug"]
+provides-extras = ["test", "dev", "executable", "docs", "release", "debug"]
 
 [[package]]
 name = "asammdf"

@@ -26,6 +26,8 @@ UPGRADE ?= true
 LOCKED ?= false
 REINSTALL_PACKAGE ?=
 LICENSE_ENV := .venv-licenses
+EXECUTABLE_ENV := .venv-executable
+BUILD_PACKAGES := PyInstaller|altgraph|matplotlib|packaging|pytest|_pytest|setuptools|sphinx
 
 # Run targets in order, even with `make -j`. Otherwise `make release` could ask for
 # the upload before the checks and builds are finished.
@@ -82,7 +84,8 @@ format-check: setup-venv
 .PHONY: build-executable
 build-executable: setup-venv
 	@echo "Building executable with PyInstaller..."
-	uv run pyinstaller \
+	@UV_PROJECT_ENVIRONMENT=$(EXECUTABLE_ENV) uv sync --locked --no-dev --extra executable --quiet
+	UV_PROJECT_ENVIRONMENT=$(EXECUTABLE_ENV) uv run --locked --no-sync pyinstaller \
 		--onefile \
 		--name ares \
 		--paths . \
@@ -96,10 +99,16 @@ build-executable: setup-venv
 		--hidden-import "ares.plugins.simunit.sim_interface" \
 		--hidden-import "dcmi" \
 		--exclude-module "readline" \
+		--exclude-module "setuptools" \
+		--exclude-module "packaging" \
 		ares/__main__.py
 	@contents="$$(uv run --locked --no-sync pyi-archive_viewer -b "dist/ares$(if $(filter windows,$(PLATFORM)),.exe,)")" || { echo "Error: could not inspect the executable archive." >&2; exit 1; }; \
 	if printf '%s\n' "$$contents" | grep -iq 'readline'; then \
 		echo "Error: executable contains readline; review its license before distribution." >&2; exit 1; \
+	fi
+	@modules="$$(uv run --locked --no-sync pyi-archive_viewer -b -r "dist/ares$(if $(filter windows,$(PLATFORM)),.exe,)")" || { echo "Error: could not inspect the executable archive." >&2; exit 1; }; \
+	if printf '%s\n' "$$modules" | grep -E '^ *($(BUILD_PACKAGES))([./[:space:]]|$$)'; then \
+		echo "Error: executable contains packages that are not runtime dependencies." >&2; exit 1; \
 	fi
 	@echo ""
 	@echo "Executable created in dist/ares"
