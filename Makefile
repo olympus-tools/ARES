@@ -27,12 +27,16 @@ LOCKED ?= false
 REINSTALL_PACKAGE ?=
 LICENSE_ENV := .venv-licenses
 
+# Run targets in order, even with `make -j`. Otherwise `make release` could ask for
+# the upload before the checks and builds are finished.
+.NOTPARALLEL:
+
 ifeq ($(OS),Windows_NT)
-	PLATFORM := windows
-	PATHSEP := ;
+    PLATFORM := windows
+    PATHSEP := ;
 else
-	PLATFORM := unix
-	PATHSEP := :
+    PLATFORM := unix
+    PATHSEP := :
 endif
 
 .PHONY: setup-venv
