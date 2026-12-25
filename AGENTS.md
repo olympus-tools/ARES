@@ -109,10 +109,12 @@ def read_optional_text(file_path: str) -> str | None:
 
 - Create or sync the environment with `make setup-venv`
   (`uv sync --all-extras`).
-- Run all unit tests with `make test-requirements`.
-- Fast feedback loop for one module: `pytest test/<path/to/test>.py` with an
-  activated virtual environment, or `uv run pytest test/<path/to/test>.py`
-  otherwise.
+- Choose the unit test scope by the size of the change:
+  - Only a few files changed: run the affected test files directly with
+    `pytest test/<path/to/test>.py [<more test files>]` in an activated virtual
+    environment, or with `uv run pytest ...` otherwise. `make` is not required.
+  - Many files or shared code changed: run all unit tests with
+    `make test-requirements`.
 - Run coverage with `make test-coverage` (`.coveragerc` enforces
   `fail_under = 77`, branch coverage for `ares`, HTML and terminal reports).
 - Example tests are excluded by default

@@ -65,8 +65,9 @@ submitting your changes, ensure all tests pass:
 # Run all unit tests
 make test-requirements
 
-# Run a specific test file
-uv run pytest test/utils/test_logger.py
+# Only a few files changed: run the affected test files directly with pytest
+# (without "uv run" if the virtual environment is activated)
+uv run pytest test/utils/test_logger.py test/utils/test_decorators.py
 
 # Run tests with coverage report
 make test-coverage
