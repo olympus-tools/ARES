@@ -39,6 +39,7 @@ import pytest
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.dcm_handler import DCMHandler
+from ares.pydantic_models.workflow_model import ParameterElement
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "parameter"
 
@@ -124,3 +125,42 @@ class TestDCMHandlerSave:
         handler.add(parameters=[AresParameter("p1", np.zeros((2, 2, 2)))])
         handler._save(output_path=tmp_path / "output.dcm", meta_data={})
         assert not (tmp_path / "output.dcm").exists()
+
+
+class TestDCMHandlerTranspose:
+    """Tests for the transpose option of workflow elements."""
+
+    @pytest.mark.parametrize(
+        "read, write, expected",
+        [
+            ({}, {}, (11, 14)),
+            ({"transpose": True}, {}, (14, 11)),
+            ({}, {"transpose": True}, (14, 11)),
+            ({"transpose": True}, {"transpose": False}, (11, 14)),
+        ],
+        ids=["default", "read", "write", "write_overrides_read"],
+    )
+    def test_wf_element_handler_transpose(self, tmp_path, read, write, expected):
+        """The write element uses the setting of the read element if it has none."""
+        read_element = ParameterElement(
+            mode="read", file_path=[EXAMPLES / "parameterset_example_1.dcm"], **read
+        )
+        AresParamInterface.wf_element_handler(read_element)
+
+        write_element = ParameterElement(
+            name="output",
+            mode="write",
+            parameter=["input"],
+            output_format="dcm",
+            **write,
+        )
+        AresParamInterface.wf_element_handler(
+            write_element,
+            input_hash_lists=[list(AresParamInterface.cache)],
+            output_dir=tmp_path,
+            meta_data={},
+        )
+
+        (output_path,) = tmp_path.glob("*.dcm")
+        parameters = {p.label: p for p in DCMHandler(file_path=output_path).get()}
+        assert parameters["Ladedruck_Kennfeld"].shape == expected

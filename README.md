@@ -194,7 +194,7 @@ Handles parameter sets that remain constant throughout the simulation duration. 
 | `parameter`        | If `write` | `list[str]` |                     | List of element names to write to file.             |
 | `output_format`    | If `write` | `str`       | `"dcm"`, `"json"`   | Target file format.                                 |
 | `label_filter`     | No         | `list[str]` |                     | Filter specific parameters by name or pattern.      |
-| `transpose`   | No         | `bool`       | `false`, `true`            | Optional transposing of 2D parameters. `false` is the default and does not transpose; `true` transposes. |
+| `transpose`   | No         | `bool`       | `false`, `true`            | Optional transposing of 2D parameters. `true` transposes, `false` does not. Default: not transposed for `read`, setting of the source element for `write`. |
 
 #### Simulation Unit (`type="sim_unit"`)
 
