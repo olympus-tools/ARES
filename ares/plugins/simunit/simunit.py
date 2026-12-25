@@ -205,7 +205,9 @@ class SimUnit:
       templates) are shared with it and keep their values. A warning is logged; building
       with ``-fno-gnu-unique`` avoids the problem.
     - Shared libraries the simulation unit depends on keep their state while anything
-      else in the process uses them, e.g. a second open simulation unit.
+      else in the process uses them, e.g. a second open simulation unit. If they
+      cannot be unloaded themselves, they keep it for every further run. This is not
+      detected, so C++ dependencies need ``-fno-gnu-unique`` as well.
     """
 
     _unloadable_libraries: ClassVar[set[Path]] = set()

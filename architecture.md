@@ -156,7 +156,7 @@ classDiagram
 **Plugin Architecture:**
 - **AresPluginInterface**: Dynamic plugin loader function using `importlib`
 - **Plugin Entrypoint**: Each plugin module must provide `ares_plugin(plugin_input)` function
-- **SimUnit**: Built-in plugin for C/C++ simulation unit execution via ctypes. The library is reloaded for every run, so no C state is carried over between variants. Build C++ units with `-fno-gnu-unique` (GCC on Linux), otherwise static variables in inline functions or templates can keep their values; ARES logs a warning if a library cannot be unloaded
+- **SimUnit**: Built-in plugin for C/C++ simulation unit execution via ctypes. The library is reloaded for every run, so no C state is carried over between variants. Build C++ units with `-fno-gnu-unique` (GCC on Linux), otherwise static variables in inline functions or templates can keep their values; ARES logs a warning if a library cannot be unloaded. This also applies to C++ libraries the unit depends on, but ARES does not detect those
 - **Extensibility**: Custom plugins can be added without modifying core code
 
 **Plugin Workflow:**
