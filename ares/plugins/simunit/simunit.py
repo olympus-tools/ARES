@@ -199,8 +199,16 @@ class SimUnit:
     and provides methods to run the simulation over a sequence of time steps.
 
     Every run starts with a freshly loaded library, so the C variables have their
-    initial values and nothing leaks from one run into the next.
+    initial values and nothing leaks from one run into the next. Exceptions:
+    - Some libraries cannot be unloaded. A copy is loaded instead, but C++ variables
+      with unique linkage (GCC on Linux, e.g. static variables in inline functions or
+      templates) are shared with it and keep their values. A warning is logged; building
+      with ``-fno-gnu-unique`` avoids the problem.
+    - Shared libraries the simulation unit depends on keep their state while anything
+      else in the process uses them, e.g. a second open simulation unit.
     """
+
+    _unloadable_libraries: ClassVar[set[Path]] = set()
 
     DATATYPES: ClassVar[dict[str, DataTypeMapping]] = {
         "float": DataTypeMapping(ctypes.c_float, np.float32),
@@ -247,6 +255,7 @@ class SimUnit:
 
         self._dd: DataDictionaryModel = self._load_and_validate_dd(dd_path=dd_path)
         self._library: ctypes.CDLL | None = None
+        self._library_load_path: Path = file_path
         self._library_copy_dir: tempfile.TemporaryDirectory | None = None
         self._dll_interface: dict[str, Any] = {}
         self._library_is_fresh: bool = False
@@ -254,11 +263,19 @@ class SimUnit:
 
     @typechecked
     def _open_library(self):
-        """Loads the library and binds its variables and functions."""
-        self._library = self._load_library()
-        self._dll_interface = self._setup_c_interface()
-        self._setup_sim_function()
-        self._library_is_fresh = True
+        """Loads the library and binds its variables and functions.
+
+        If any step fails, the library is released again, because the caller of a
+        failed constructor has no object to close.
+        """
+        try:
+            self._library = self._load_library()
+            self._dll_interface = self._setup_c_interface()
+            self._setup_sim_function()
+            self._library_is_fresh = True
+        finally:
+            if not self._library_is_fresh:
+                self.close()
 
     @typechecked
     def close(self):
@@ -275,6 +292,8 @@ class SimUnit:
         if self._library is not None:
             self._unload_library(self._library)
             self._library = None
+            if self._is_library_loaded(self._library_load_path):
+                self._unloadable_libraries.add(self.file_path)
         if self._library_copy_dir is not None:
             self._library_copy_dir.cleanup()
             self._library_copy_dir = None
@@ -367,11 +386,20 @@ class SimUnit:
         Loading a path that is already loaded returns the same library with its current
         state. In that case, e.g. if another simulation unit uses it, a temporary copy is
         loaded instead. The original is preferred, because libraries it depends on may be
-        searched relative to its location.
+        searched relative to its location. Libraries the copy depends on are not copied,
+        so their state is shared.
 
         Returns:
             ctypes.CDLL: The loaded `ctypes.CDLL` object.
         """
+        if self.file_path in self._unloadable_libraries:
+            logger.warning(
+                f"Library '{self.file_path}' could not be unloaded after an earlier run. "
+                "C++ variables with unique linkage keep their values, so results may "
+                "depend on earlier runs. Build C++ simulation units with "
+                "'-fno-gnu-unique' to avoid this.",
+            )
+
         load_path = self.file_path
         if self._is_library_loaded(self.file_path):
             # the cache directory already holds the C runner library, so loading works there
@@ -386,6 +414,7 @@ class SimUnit:
                 f"Library '{self.file_path}' is already in use, loading the copy '{load_path}'.",
             )
         library = ctypes.CDLL(load_path)
+        self._library_load_path = load_path
 
         logger.info(
             f"Library '{self.file_path}' successfully loaded.",
