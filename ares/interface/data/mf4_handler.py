@@ -112,18 +112,18 @@ class MF4Handler(MDF, AresDataInterface):
 
         if file_path is None:
             super().__init__(**kwargs)
-            self._available_signals: list[str] = []
+            self._available_signals: set[str] = set()
 
             if data:
                 self.add(data=data, **kwargs)
 
         else:
             super().__init__(file_path, **kwargs)
-            self._available_signals = list(self.channels_db.keys())
+            self._available_signals = set(self.channels_db.keys())
 
             for obs_channel in OBSOLETE_SIGNALS:
                 if obs_channel in self._available_signals:
-                    self._available_signals.remove(obs_channel)
+                    self._available_signals.discard(obs_channel)
 
     @override
     @safely_run(
@@ -198,7 +198,7 @@ class MF4Handler(MDF, AresDataInterface):
         label_filter = self._label_filter if label_filter is None else label_filter
 
         tmp_data = (
-            self._get_signals(label_filter=self._available_signals, **kwargs)
+            self._get_signals(label_filter=list(self._available_signals), **kwargs)
             if label_filter is None
             else self._get_signals(
                 label_filter=self._resolve_label_filter(label_filter=label_filter),
