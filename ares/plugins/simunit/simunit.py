@@ -209,7 +209,8 @@ class SimUnit:
       templates) are shared with it and keep their values. The same applies to other
       libraries that define a variable with the same name. A warning is logged whenever
       a library is loaded after one could not be unloaded, even if they share nothing;
-      building with ``-fno-gnu-unique`` avoids the problem.
+      building with ``-fno-gnu-unique`` avoids the problem. There is no warning if the
+      libraries are open at the same time, because this is only detected on close.
       Every further run also leaves another copy in memory until the process ends, which
       matters for large libraries with many variants.
     - Shared libraries the simulation unit depends on keep their state while anything
