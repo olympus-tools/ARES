@@ -898,3 +898,73 @@ def test_resample_interpolates_at_overlap_edges(
     assert result[0].timestamps[0] == pytest.approx(start_time)
     assert result[0].timestamps[-1] == pytest.approx(end_time)
     assert np.allclose(result[0].value, result[0].timestamps * 10)
+
+
+# TEST: AresDataInterface._vstack with several time axes
+def _make_stack_signal(label: str, time_offset: float, source: str) -> AresSignal:
+    """Create a 10 ms signal whose inner timestamps are shifted.
+
+    Args:
+        label (str): Signal name.
+        time_offset (float): Shift of all but the first and last timestamp in seconds.
+        source (str): Signal source.
+
+    Returns:
+        AresSignal: Signal with the same start, end, and length for every offset.
+    """
+    timestamps = np.arange(10) * 0.01
+    timestamps[1:-1] += time_offset
+    return AresSignal(
+        label=label, timestamps=timestamps, value=np.arange(10.0), source=source
+    )
+
+
+def test_vstack_warns_if_time_axes_split_stack(caplog):
+    """Signals with different time axes are stacked separately with a warning.
+
+    Args:
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signals = [
+        _make_stack_signal("x_0", 0.0, "a"),
+        _make_stack_signal("x_1", 1e-4, "a"),
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        result = AresDataInterface._vstack(
+            signals, [VStackPatternElement(pattern=r"(x)_\d")]
+        )
+
+    assert [signal.shape for signal in result[2:]] == [(10, 1), (10, 1)]
+    assert "'x' (source 'a') is split into 2 stacks" in caplog.text
+    assert "[['x_0'], ['x_1']]" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "second_offset, second_source",
+    [
+        pytest.param(1e-4, "a", id="complete_stack_per_time_axis"),
+        pytest.param(1e-4, "b", id="different_sources"),
+    ],
+)
+def test_vstack_does_not_warn_for_complete_stacks(second_offset, second_source, caplog):
+    """No warning is logged if every time axis or source has a complete stack.
+
+    Args:
+        second_offset (float): Time shift of the second pair of signals.
+        second_source (str): Source of the second pair of signals.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signals = [
+        _make_stack_signal(label, offset, source)
+        for offset, source in [(0.0, "a"), (second_offset, second_source)]
+        for label in ("x_0", "x_1")
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        result = AresDataInterface._vstack(
+            signals, [VStackPatternElement(pattern=r"(x)_\d")]
+        )
+
+    assert [signal.shape for signal in result[4:]] == [(10, 2), (10, 2)]
+    assert caplog.text == ""

@@ -563,7 +563,7 @@ class AresDataInterface(ABC):
         regex groups identify stacking axes. Signals are stacked into an array
         with time as the first dimension, followed by the configured axes.
         Only signals with the same source and identical timestamps are stacked
-        together.
+        together. A warning is logged if different timestamps split a stack.
 
         The VStackPatternElement consists of the following fields:
             - signal_name: regex pattern used to determine signals for stacking (default: group1)
@@ -616,6 +616,17 @@ class AresDataInterface(ABC):
                 )
                 signal_stack_dict[stack_key]["signals"].append(signal_match)
                 signal_stack_dict[stack_key]["patterns"].append(pattern_match)
+
+            stack_labels = defaultdict(list)
+            for (signal_name, source, _), data_stack in signal_stack_dict.items():
+                stack_labels[(signal_name, source)].append(
+                    sorted(signal.label for signal in data_stack["signals"])
+                )
+            for (signal_name, source), labels in stack_labels.items():
+                if any(stack != labels[0] for stack in labels):
+                    logger.warning(
+                        f"Vertical stacking of '{signal_name}' (source '{source}') is split into {len(labels)} stacks, since the signals have different timestamps: {labels}."
+                    )
 
             # iterate over collected groups and stack them to combined signal
             for stack_key, data_stack in signal_stack_dict.items():
