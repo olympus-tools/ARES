@@ -746,35 +746,7 @@ def test_ares_signal_resample_windowedsinc_tolerates_jitter(n_samples, caplog):
     assert caplog.text == ""
 
 
-# TEST: AresSignal resampling with invalid timestamps
-@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
-@pytest.mark.parametrize("dtype", [np.float64, np.int64])
-@pytest.mark.parametrize("invalid_time", [0.5, np.nan])
-def test_ares_signal_resample_rejects_unsorted_timestamps(
-    method, dtype, invalid_time, caplog
-):
-    """Test that decreasing or NaN timestamps are rejected with a warning.
-
-    Args:
-        method (str): Resample method.
-        dtype (type[np.number]): Data type of the signal values.
-        invalid_time (float): Timestamp that breaks the order.
-        caplog (pytest.LogCaptureFixture): Captured log output.
-    """
-    signal = AresSignal(
-        label="unsorted",
-        timestamps=np.array([0.0, 1.0, 2.0, invalid_time, 4.0, 5.0]),
-        value=np.arange(6, dtype=dtype),
-    )
-
-    with caplog.at_level(logging.WARNING):
-        result = signal.resample(np.arange(0.0, 5.0, 0.5), method=method)
-
-    assert result is None
-    assert "'unsorted' cannot be resampled" in caplog.text
-    assert "after 2.000 s" in caplog.text
-
-
+# TEST: AresSignal resampling with duplicate timestamps
 def test_ares_signal_resample_accepts_duplicate_timestamps(caplog):
     """Test that duplicate timestamps are resampled without a warning.
 

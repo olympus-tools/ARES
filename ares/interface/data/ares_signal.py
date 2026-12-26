@@ -390,7 +390,7 @@ class AresSignal:
 
         Returns:
             AresSignal | None: The resampled signal, or ``None`` if resampling cannot
-                be performed, e.g. for decreasing timestamps.
+                be performed.
 
         """
         is_numeric_dtype = np.issubdtype(self.dtype, np.number) and not np.issubdtype(
@@ -404,13 +404,6 @@ class AresSignal:
         if not (is_numeric_dtype or is_boolean_dtype):
             logger.warning(
                 f"Signal '{self.label}' cannot be resampled because dtype '{self.dtype}' is neither numeric nor boolean."
-            )
-            return None
-
-        unsorted_idx = np.flatnonzero(~(np.diff(self.timestamps) >= 0))
-        if unsorted_idx.size > 0:
-            logger.warning(
-                f"Signal '{self.label}' cannot be resampled because its timestamps are decreasing or NaN after {self.timestamps[unsorted_idx[0]]:.3f} s."
             )
             return None
 
