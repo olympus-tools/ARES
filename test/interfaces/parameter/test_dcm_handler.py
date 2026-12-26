@@ -64,36 +64,35 @@ def _save_and_read(
     return DCMHandler(file_path=output_path).parameter.model_dump()
 
 
-class TestDCMHandlerInit:
-    """Tests for loading and validating dcm files."""
+# TEST: DCMHandler init
+@pytest.mark.parametrize(
+    "file_name", ["parameterset_example_1.dcm", "parameterset_example_2.dcm"]
+)
+def test_dcmhandler_init_keeps_dcmi_content(file_name):
+    """The validation accepts all fields of DCMI and does not change them.
 
-    @pytest.mark.parametrize(
-        "file_name", ["parameterset_example_1.dcm", "parameterset_example_2.dcm"]
-    )
-    def test_init_keeps_dcmi_content(self, file_name):
-        """The validation accepts all fields of DCMI and does not change them.
+    Args:
+        file_name (str): Name of the example file.
+    """
+    file_path = EXAMPLES / file_name
+    expected = DCMI(file_path=file_path).parameter
+    assert expected
+    result = DCMHandler(file_path=file_path).parameter
+    assert isinstance(result, ParameterModel)
+    assert result.model_dump(exclude_unset=True) == expected
 
-        Args:
-            file_name (str): Name of the example file.
-        """
-        file_path = EXAMPLES / file_name
-        expected = DCMI(file_path=file_path).parameter
-        assert expected
-        result = DCMHandler(file_path=file_path).parameter
-        assert isinstance(result, ParameterModel)
-        assert result.model_dump(exclude_unset=True) == expected
 
-    def test_init_missing_value_raises(self, tmp_path):
-        """A parameter without value is rejected, naming the parameter and the file.
+def test_dcmhandler_init_missing_value_raises(tmp_path):
+    """A parameter without value is rejected, naming the parameter and the file.
 
-        Args:
-            tmp_path (Path): Temporary directory for the parameter file.
-        """
-        file_path = tmp_path / "params.dcm"
-        file_path.write_text('FESTWERT gain\n  EINHEIT_W "Nm"\nEND\n')
-        with pytest.raises(ValueError, match="gain") as exc_info:
-            DCMHandler(file_path=file_path)
-        assert str(file_path) in str(exc_info.value)
+    Args:
+        tmp_path (Path): Temporary directory for the parameter file.
+    """
+    file_path = tmp_path / "params.dcm"
+    file_path.write_text('FESTWERT gain\n  EINHEIT_W "Nm"\nEND\n')
+    with pytest.raises(ValueError, match="gain") as exc_info:
+        DCMHandler(file_path=file_path)
+    assert str(file_path) in str(exc_info.value)
 
 
 class TestDCMHandlerSave:
