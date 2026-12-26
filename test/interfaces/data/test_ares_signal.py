@@ -724,14 +724,35 @@ def test_ares_signal_resample_falls_back_to_linear(method, timestamps, caplog):
     assert f"instead of '{method}'" in caplog.text
 
 
-@pytest.mark.parametrize("n_samples", [1, 101])
-def test_ares_signal_resample_windowedsinc_tolerates_jitter(n_samples, caplog):
+@pytest.mark.parametrize(
+    "method, warns", [("linear", False), ("cubic", True), ("windowedsinc", True)]
+)
+@pytest.mark.parametrize("value", [np.array([7.0]), np.array([[7.0, 8.0]])])
+def test_ares_signal_resample_single_sample_keeps_value(value, method, warns, caplog):
+    """Test that the value of a signal with one sample is kept by every method.
+
+    Args:
+        value (np.ndarray): Value of the single sample.
+        method (str): Requested resample method.
+        warns (bool): True if the method falls back to linear with a warning.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signal = AresSignal(label="single", timestamps=np.array([0.5]), value=value)
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(np.array([0.5]), method=method)
+
+    assert np.array_equal(result.value, value)
+    assert ("less than two samples" in caplog.text) == warns
+
+
+def test_ares_signal_resample_windowedsinc_tolerates_jitter(caplog):
     """Test that normal jitter does not trigger the fallback to linear.
 
     Args:
-        n_samples (int): Number of samples of the signal.
         caplog (pytest.LogCaptureFixture): Captured log output.
     """
+    n_samples = 101
     jitter = np.random.default_rng(0).uniform(-0.2, 0.2, n_samples)
     signal = AresSignal(
         label="jitter",

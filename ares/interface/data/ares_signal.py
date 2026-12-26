@@ -310,14 +310,12 @@ class AresSignal:
 
         Both the single intervals and the position on the ideal grid may deviate
         by up to half a time step. The intervals reveal dropouts, the grid reveals
-        deviations that add up over several samples.
+        deviations that add up over several samples. At least two timestamps are
+        required.
 
         Returns:
             bool: True if the timestamps are evenly spaced.
         """
-        if len(self.timestamps) < 2:
-            return True
-
         intervals = np.diff(self.timestamps)
         time_step = np.median(intervals)
         if time_step <= 0:
@@ -334,7 +332,7 @@ class AresSignal:
 
     @typechecked
     def _get_applicable_resample_method(self, method: str) -> str:
-        """Fall back to linear if the timestamps do not suit the resample method.
+        """Fall back to linear if the signal does not suit the resample method.
 
         Args:
             method (str): Requested resample method.
@@ -342,16 +340,18 @@ class AresSignal:
         Returns:
             str: The requested method, or ``"linear"`` if it is not applicable.
         """
-        if method == "windowedsinc" and not self._has_even_timestamps():
-            reason = "evenly spaced"
+        if method in ("windowedsinc", "cubic") and len(self.timestamps) < 2:
+            reason = "it has less than two samples"
+        elif method == "windowedsinc" and not self._has_even_timestamps():
+            reason = "its timestamps are not evenly spaced"
         elif method == "cubic" and np.any(np.diff(self.timestamps) <= 0):
-            reason = "strictly increasing"
+            reason = "its timestamps are not strictly increasing"
         else:
             return method
 
         logger.warning(
             f"Signal '{self.label}' is resampled with method 'linear' instead of "
-            f"'{method}', since its timestamps are not {reason}."
+            f"'{method}', since {reason}."
         )
         return "linear"
 
@@ -386,7 +386,8 @@ class AresSignal:
                 ``"linear"`` (default), ``"windowedsinc"``, and ``"cubic"``.
                 ``None`` uses ``"linear"``. ``"linear"`` is also used, with a
                 warning, if ``"windowedsinc"`` is requested for unevenly spaced
-                or ``"cubic"`` for not strictly increasing timestamps.
+                or ``"cubic"`` for not strictly increasing timestamps, or if the
+                signal has less than two samples.
 
         Returns:
             AresSignal | None: The resampled signal, or ``None`` if resampling cannot
