@@ -504,7 +504,7 @@ class AresDataInterface(ABC):
             sample_deviation = abs(signal_cut.shape[0] - len(timestamps_resample))
 
             if resample_tolerance is None or sample_deviation > resample_tolerance:
-                signal_processed = signal_cut.resample(
+                signal_processed = signal.resample(
                     timestamps_resampled=timestamps_resample,
                     method=resample_method,
                 )
@@ -515,7 +515,7 @@ class AresDataInterface(ABC):
                     )
                     continue
 
-                if logger.isEnabledFor(logging.DEBUG):
+                if logger.isEnabledFor(logging.DEBUG) and signal_cut.shape[0] > 0:
                     AresSignal._validate_resample_accuracy(
                         signal_original=signal_cut,
                         signal_resampled=signal_processed,

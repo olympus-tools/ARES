@@ -39,6 +39,7 @@ import numpy as np
 import pytest
 
 from ares.interface.data.ares_data_interface import AresDataInterface
+from ares.interface.data.ares_data_interface import logger as data_interface_logger
 from ares.interface.data.ares_signal import AresSignal
 from ares.plugins.merge.merge import get_common_source_hash_combinations
 from ares.pydantic_models.workflow_model import DataElement, VStackPatternElement
@@ -860,3 +861,40 @@ def test_resample_rounding_errors_do_not_shift_samples():
 
     assert np.array_equal(result[0].value, value)
     assert np.array_equal(result[1].value, value)
+
+
+@pytest.mark.parametrize("resample_method", ["linear", "cubic"])
+@pytest.mark.parametrize(
+    "start_time, end_time",
+    [
+        pytest.param(0.05, 0.95, id="between_samples"),
+        pytest.param(0.12, 0.18, id="no_sample_in_overlap"),
+    ],
+)
+def test_resample_interpolates_at_overlap_edges(
+    resample_method, start_time, end_time, caplog
+):
+    """Samples outside the overlap must be used to interpolate at its edges.
+
+    Args:
+        resample_method (str): Resample method.
+        start_time (float): Start of the overlap in seconds.
+        end_time (float): End of the overlap in seconds.
+        caplog (pytest.LogCaptureFixture): Enables the accuracy validation.
+    """
+    time_slow = np.arange(11) * 0.1
+    time_fast = np.linspace(start_time, end_time, 7)
+    signals = [
+        AresSignal(label="slow", timestamps=time_slow, value=time_slow * 10),
+        AresSignal(label="fast", timestamps=time_fast, value=time_fast),
+    ]
+
+    with caplog.at_level(logging.DEBUG, logger=data_interface_logger.name):
+        result = AresDataInterface._resample(
+            signals, stepsize=10, resample_method=resample_method
+        )
+
+    assert [signal.label for signal in result] == ["slow", "fast"]
+    assert result[0].timestamps[0] == pytest.approx(start_time)
+    assert result[0].timestamps[-1] == pytest.approx(end_time)
+    assert np.allclose(result[0].value, result[0].timestamps * 10)
