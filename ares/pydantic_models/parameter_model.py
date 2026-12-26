@@ -50,6 +50,8 @@ from pydantic import (
     field_validator,
 )
 
+from ares.utils.typechecked_dev import typechecked_dev as typechecked
+
 type ScalarValue = bool | int | float | str
 type ParameterValue = ScalarValue | list[ScalarValue] | list[list[ScalarValue]]
 
@@ -68,7 +70,6 @@ class ParameterDefinition(BaseModel):
         dcm_keyword (str | None): Keyword of the parameter in a DCM file.
     """
 
-    # unknown fields are rejected, otherwise typos in optional fields stay unnoticed
     model_config = ConfigDict(extra="forbid")
 
     value: ParameterValue
@@ -81,6 +82,7 @@ class ParameterDefinition(BaseModel):
 
     @field_validator("value", mode="wrap")
     @classmethod
+    @typechecked
     def _validate_value(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
         """Validate the value and report a single, readable error.
 
@@ -111,6 +113,7 @@ class ParameterDefinition(BaseModel):
 class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
     """Pydantic root model for a parameter set: parameter definitions by name."""
 
+    @typechecked
     def items(self) -> ItemsView[str, ParameterDefinition]:
         """Return parameter name-definition pairs.
 
@@ -119,6 +122,7 @@ class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
         """
         return self.root.items()
 
+    @typechecked
     def keys(self) -> KeysView[str]:
         """Return the parameter names.
 
@@ -127,6 +131,7 @@ class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
         """
         return self.root.keys()
 
+    @typechecked
     def values(self) -> ValuesView[ParameterDefinition]:
         """Return the parameter definitions.
 
@@ -135,6 +140,7 @@ class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
         """
         return self.root.values()
 
+    @typechecked
     def __getitem__(self, key: str) -> ParameterDefinition:
         """Return the parameter definition with the given name.
 
@@ -146,6 +152,7 @@ class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
         """
         return self.root[key]
 
+    @typechecked
     def __setitem__(self, key: str, value: ParameterDefinition) -> None:
         """Set or replace a parameter definition by name.
 
