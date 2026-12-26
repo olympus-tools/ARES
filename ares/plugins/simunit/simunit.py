@@ -206,8 +206,10 @@ class SimUnit:
     initial values and nothing leaks from one run into the next. Exceptions:
     - Some libraries cannot be unloaded. A copy is loaded instead, but C++ variables
       with unique linkage (GCC on Linux, e.g. static variables in inline functions or
-      templates) are shared with it and keep their values. A warning is logged; building
-      with ``-fno-gnu-unique`` avoids the problem.
+      templates) are shared with it and keep their values. The same applies to other
+      libraries that define a variable with the same name. A warning is logged whenever
+      a library is loaded after one could not be unloaded, even if they share nothing;
+      building with ``-fno-gnu-unique`` avoids the problem.
     - Shared libraries the simulation unit depends on keep their state while anything
       else in the process uses them, e.g. a second open simulation unit. If they
       cannot be unloaded themselves, they keep it for every further run. This is not
@@ -398,12 +400,14 @@ class SimUnit:
         Returns:
             ctypes.CDLL: The loaded `ctypes.CDLL` object.
         """
-        if self.file_path in self._unloadable_libraries:
+        if self._unloadable_libraries:
+            libraries = ", ".join(f"'{p}'" for p in sorted(self._unloadable_libraries))
             logger.warning(
-                f"Library '{self.file_path}' could not be unloaded after an earlier run. "
-                "C++ variables with unique linkage keep their values, so results may "
-                "depend on earlier runs. Build C++ simulation units with "
-                "'-fno-gnu-unique' to avoid this.",
+                f"Loading '{self.file_path}', but these libraries could not be unloaded "
+                f"after earlier runs: {libraries}. C++ variables with unique linkage and "
+                "the state of dependencies may be kept, so results may depend on earlier "
+                "runs. Build C++ code with '-fno-gnu-unique' and link without "
+                "'-z nodelete' to avoid this.",
             )
 
         load_path = self.file_path

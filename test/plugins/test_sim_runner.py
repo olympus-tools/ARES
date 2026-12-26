@@ -51,6 +51,7 @@ from ares.interface.plugin.ares_plugin_interface import AresPluginInterface
 from ares.plugins.simunit import simunit as simunit_module
 from ares.plugins.simunit.sim_interface import (
     GFUNCTYPE,
+    UNLOADABLE_LIBRARIES,
     SignalBinding,
     SignalListBuffer,
     SimulationRunner,
@@ -944,6 +945,12 @@ def test_missing_dd_variables_raise_listing_all_of_them(
 
 
 # TEST: SimUnit library reload
+@pytest.fixture(autouse=True)
+def _forget_unloadable_libraries():
+    """Hides libraries of earlier tests, which would trigger the warning as well."""
+    UNLOADABLE_LIBRARIES.clear()
+
+
 C_ACCUMULATOR = r"""
 float acc_in = 0.0f;
 float acc_out = 0.0f;
@@ -1239,6 +1246,35 @@ def test_library_that_cannot_be_unloaded_is_reported_across_elements(
     AresPluginInterface(plugin_input=element)
 
     assert "could not be unloaded" in caplog.text
+
+
+def test_other_library_that_cannot_be_unloaded_is_reported(
+    monkeypatch, tmp_path, caplog
+):
+    """Unique C++ symbols are also shared between different libraries.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets the environment.
+        tmp_path (Path): Temporary directory of the test.
+        caplog (pytest.LogCaptureFixture): Captures the warning.
+    """
+    # unique symbols are shared process-wide, so the name must differ from other tests
+    source = CPP_ACCUMULATOR.replace("state", "shared_state")
+    lib_paths = []
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        lib_paths.append(
+            _build_accumulator(tmp_path / name, source=source, flags=("-x", "c++"))
+        )
+
+    _make_sim_unit(monkeypatch, tmp_path, lib_paths[0]).close()
+    assert "could not be unloaded" not in caplog.text
+    if not SimUnit._is_library_loaded(lib_paths[0]):
+        pytest.skip("The compiler does not create unique symbols.")
+    _make_sim_unit(monkeypatch, tmp_path, lib_paths[1]).close()
+
+    warning = next(r for r in caplog.records if "could not be unloaded" in r.message)
+    assert str(lib_paths[0]) in warning.message
 
 
 def test_library_in_use_by_another_unit_is_not_reported(
