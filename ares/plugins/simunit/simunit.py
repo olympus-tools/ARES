@@ -415,7 +415,6 @@ class SimUnit:
 
         load_path = self.file_path
         if self._is_library_loaded(self.file_path):
-            # the cache directory already holds the C runner library, so loading works there
             cache_dir = ares_cache_dir()
             cache_dir.mkdir(parents=True, exist_ok=True)
             self._library_copy_dir = tempfile.TemporaryDirectory(
@@ -470,7 +469,6 @@ class SimUnit:
                     self._library, dd_element_name
                 )
             except ValueError:
-                # ctypes raises ValueError for symbols the library does not export
                 missing_variables.append(dd_element_name)
                 continue
             logger.debug(
