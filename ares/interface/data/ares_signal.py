@@ -75,18 +75,12 @@ class AresSignal:
 
         Copies ``timestamps`` and casts them to ``np.float64``. Gaps and uneven
         spacing of a recording are preserved. Finally validates that
-        ``timestamps`` has a floating-point dtype, is one-dimensional, and that
-        its length matches the first dimension of ``value``.
+        ``timestamps`` is one-dimensional and that its length matches the first
+        dimension of ``value``.
         """
 
         self.timestamps = np.array(self.timestamps, dtype=np.float64)
 
-        if not np.issubdtype(self.timestamps.dtype, np.floating):
-            logger.error(
-                f"Signal '{self.label}' has timestamps with dtype {self.timestamps.dtype}, "
-                f"expected a floating-point dtype."
-            )
-            raise TypeError
         if self.timestamps.ndim != 1 or (
             self.value.ndim >= 0 and self.timestamps.shape[0] != self.value.shape[0]
         ):

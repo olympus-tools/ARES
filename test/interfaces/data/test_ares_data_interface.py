@@ -803,6 +803,7 @@ def test_select_by_source_priority_falls_back_without_pipeline_sources(caplog):
     assert "source_b" in caplog.text
 
 
+# TEST: AresDataInterface._resample
 def _make_signal_with_dropouts(dropped_samples: list[int]) -> AresSignal:
     """Create a 10 ms signal of 10 s length whose value is the true sample index.
 
