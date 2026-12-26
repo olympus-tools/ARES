@@ -33,12 +33,13 @@ limitations under the License:
 
 import json
 from pathlib import Path
-from typing import Any, override
+from typing import override
 
 import numpy as np
 
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
+from ares.pydantic_models.parameter_model import ParameterDefinition, ParameterModel
 from ares.utils.decorators import error_msg, safely_run
 from ares.utils.logger import create_logger
 from ares.utils.resolve_label_filter import resolve_label_filter
@@ -60,6 +61,7 @@ class JSONParamHandler(AresParamInterface):
 
     @error_msg(
         exception_msg="Error in jsonparam-handler init function.",
+        exception_type=ValueError,
         log=logger,
         include_args=["file_path"],
         exception_map={FileNotFoundError: "JSON parameter file not found."},
@@ -90,13 +92,11 @@ class JSONParamHandler(AresParamInterface):
             label_filter=label_filter,
             transpose=transpose,
         )
-        self.parameter: dict[str, dict[str, Any]] = {}
+        self.parameter: ParameterModel = ParameterModel({})
 
         if file_path:
             with open(file_path, "r", encoding="utf-8") as f:
-                self.parameter = AresParamInterface._validate_parameters(
-                    parameters=json.load(f), file_path=file_path
-                )
+                self.parameter = ParameterModel.model_validate(json.load(f))
         elif parameters:
             self.add(parameters)
 
@@ -122,7 +122,7 @@ class JSONParamHandler(AresParamInterface):
 
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(
-                self.parameter,
+                self.parameter.model_dump(exclude_unset=True),
                 f,
                 indent=indent,
                 ensure_ascii=ensure_ascii,
@@ -146,8 +146,7 @@ class JSONParamHandler(AresParamInterface):
     ) -> list[AresParameter] | None:
         """Get parameters from the JSON interface.
 
-        Converts internal JSON parameter dictionary to list of AresParameter objects.
-        Uses safe dictionary access to handle missing optional fields.
+        Converts the internal parameter model to a list of AresParameter objects.
 
         Args:
             label_filter (list[str] | None): List of parameter names or pattern to retrieve from the interface.
@@ -168,11 +167,13 @@ class JSONParamHandler(AresParamInterface):
                 available_elements=list(self.parameter.keys()),
             )
 
-            parameter_tmp = {
-                parameter_name: parameter_value
-                for parameter_name, parameter_value in self.parameter.items()
-                if parameter_name in label_filter
-            }
+            parameter_tmp = ParameterModel(
+                {
+                    parameter_name: parameter_value
+                    for parameter_name, parameter_value in self.parameter.items()
+                    if parameter_name in label_filter
+                }
+            )
         else:
             parameter_tmp = self.parameter
 
@@ -182,21 +183,21 @@ class JSONParamHandler(AresParamInterface):
             result = [
                 AresParameter(
                     label=parameter_name,
-                    value=parameter_value["value"],
-                    name_breakpoints_1=parameter_value.get("name_breakpoints_1", None),
-                    name_breakpoints_2=parameter_value.get("name_breakpoints_2", None),
+                    value=parameter_value.value,
+                    name_breakpoints_1=parameter_value.name_breakpoints_1,
+                    name_breakpoints_2=parameter_value.name_breakpoints_2,
                     source="ARES_DEFAULT_SOURCE",
-                    description=parameter_value.get("description", None),
-                    unit=parameter_value.get("unit", None),
+                    description=parameter_value.description,
+                    unit=parameter_value.unit,
                 )
                 for parameter_name, parameter_value in parameter_tmp.items()
             ]
         else:
             result = []
             for parameter_name, parameter_value in parameter_tmp.items():
-                value = np.array(parameter_value["value"])
-                name_breakpoints_1 = parameter_value.get("name_breakpoints_1", None)
-                name_breakpoints_2 = parameter_value.get("name_breakpoints_2", None)
+                value = np.array(parameter_value.value)
+                name_breakpoints_1 = parameter_value.name_breakpoints_1
+                name_breakpoints_2 = parameter_value.name_breakpoints_2
                 if value.ndim == 2:
                     value = value.T
                     name_breakpoints_1, name_breakpoints_2 = (
@@ -210,8 +211,8 @@ class JSONParamHandler(AresParamInterface):
                         name_breakpoints_1=name_breakpoints_1,
                         name_breakpoints_2=name_breakpoints_2,
                         source="ARES_DEFAULT_SOURCE",
-                        description=parameter_value.get("description", None),
-                        unit=parameter_value.get("unit", None),
+                        description=parameter_value.description,
+                        unit=parameter_value.unit,
                     )
                 )
 
@@ -220,6 +221,7 @@ class JSONParamHandler(AresParamInterface):
     @override
     @error_msg(
         exception_msg="Error in jsonparam-handler add function.",
+        exception_type=ValueError,
         log=logger,
         include_args=["parameters"],
     )
@@ -227,8 +229,8 @@ class JSONParamHandler(AresParamInterface):
     def add(self, parameters: list[AresParameter], **kwargs) -> None:
         """Add parameters to the JSON interface.
 
-        Converts AresParameter objects to JSON dictionary format and updates
-        the internal parameter dictionary. Updates the instance hash after addition.
+        Converts AresParameter objects to parameter definitions and updates
+        the internal parameter model. Updates the instance hash after addition.
 
         Duplicate parameter labels are automatically removed, keeping the last occurrence.
 
@@ -238,11 +240,11 @@ class JSONParamHandler(AresParamInterface):
         """
         parameters = AresParamInterface._filter_duplicates(parameters=parameters)
         for param in parameters:
-            self.parameter[param.label] = {
-                "description": param.description,
-                "name_breakpoints_1": param.name_breakpoints_1,
-                "name_breakpoints_2": param.name_breakpoints_2,
-                "source": "ARES_DEFAULT_SOURCE",
-                "unit": param.unit,
-                "value": param.value.tolist(),
-            }
+            self.parameter[param.label] = ParameterDefinition(
+                description=param.description,
+                name_breakpoints_1=param.name_breakpoints_1,
+                name_breakpoints_2=param.name_breakpoints_2,
+                source="ARES_DEFAULT_SOURCE",
+                unit=param.unit,
+                value=param.value.tolist(),
+            )

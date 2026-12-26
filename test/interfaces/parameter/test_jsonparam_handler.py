@@ -40,6 +40,7 @@ import pytest
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.jsonparam_handler import JSONParamHandler
+from ares.pydantic_models.parameter_model import ParameterModel
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "parameter"
 
@@ -66,13 +67,14 @@ class TestJSONParamHandlerInit:
     def test_init_from_file(self, tmp_path):
         data = {"p1": {"value": [1.0, 2.0], "unit": "m/s"}}
         handler = JSONParamHandler(file_path=_write_json(tmp_path, data))
-        assert handler.parameter == data
+        assert isinstance(handler.parameter, ParameterModel)
+        assert handler.parameter.model_dump(exclude_unset=True) == data
         assert handler.hash != "empty_instance_no_hash"
 
     def test_init_from_parameters(self):
         parameter = AresParameter(label="p1", value=np.array([1.0, 2.0]), unit="m/s")
         handler = JSONParamHandler(parameters=[parameter])
-        assert handler.parameter == {
+        assert handler.parameter.model_dump(exclude_unset=True) == {
             "p1": {
                 "description": None,
                 "name_breakpoints_1": None,
@@ -103,7 +105,7 @@ class TestJSONParamHandlerInit:
             location (str): Expected parameter and field in the error message.
         """
         parameter_file = _write_json(tmp_path, {"good": {"value": 0}, "bad": entry})
-        with pytest.raises(ValueError, match="Invalid parameters") as exc_info:
+        with pytest.raises(ValueError, match="validation error") as exc_info:
             JSONParamHandler(file_path=parameter_file)
         assert f"\n{location}\n" in str(exc_info.value)
         assert "\ngood" not in str(exc_info.value)
@@ -221,8 +223,8 @@ class TestJSONParamHandlerAdd:
                 AresParameter(label="b", value=np.array(3.0), unit="Nm"),
             ]
         )
-        assert handler.parameter["a"]["value"] == 2.0
-        assert handler.parameter["b"] == {
+        assert handler.parameter["a"].value == 2.0
+        assert handler.parameter["b"].model_dump(exclude_unset=True) == {
             "description": None,
             "name_breakpoints_1": None,
             "name_breakpoints_2": None,

@@ -40,6 +40,7 @@ from dcmi.core.dcmi import DCMI
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.dcm_handler import DCMHandler
+from ares.pydantic_models.parameter_model import ParameterModel
 from ares.pydantic_models.workflow_model import ParameterElement
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "parameter"
@@ -60,7 +61,7 @@ def _save_and_read(
     handler = DCMHandler(file_path=None)
     handler.add(parameters=parameters)
     handler._save(output_path=output_path, meta_data={})
-    return DCMHandler(file_path=output_path).parameter
+    return DCMHandler(file_path=output_path).parameter.model_dump()
 
 
 class TestDCMHandlerInit:
@@ -78,7 +79,9 @@ class TestDCMHandlerInit:
         file_path = EXAMPLES / file_name
         expected = DCMI(file_path=file_path).parameter
         assert expected
-        assert DCMHandler(file_path=file_path).parameter == expected
+        result = DCMHandler(file_path=file_path).parameter
+        assert isinstance(result, ParameterModel)
+        assert result.model_dump(exclude_unset=True) == expected
 
     def test_init_missing_value_raises(self, tmp_path):
         """A parameter without value is rejected, naming the parameter and the file.
@@ -150,12 +153,12 @@ class TestDCMHandlerSave:
         assert result["p1"]["dcm_keyword"] == expected
         assert result["p1"]["value"] == value
 
-    def test_save_unsupported_dimensions(self, tmp_path):
-        """No file is written for values with more than two dimensions."""
+    def test_add_unsupported_dimensions_raises(self):
+        """Values with more than two dimensions are rejected."""
         handler = DCMHandler(file_path=None)
-        handler.add(parameters=[AresParameter("p1", np.zeros((2, 2, 2)))])
-        handler._save(output_path=tmp_path / "output.dcm", meta_data={})
-        assert not (tmp_path / "output.dcm").exists()
+        with pytest.raises(ValueError, match="must be a scalar"):
+            handler.add(parameters=[AresParameter("p1", np.zeros((2, 2, 2)))])
+        assert not handler.parameter.keys()
 
 
 class TestDCMHandlerTranspose:

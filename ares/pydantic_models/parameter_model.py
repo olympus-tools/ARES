@@ -38,6 +38,7 @@ Central definition of a parameter in ARES. All parameter files (DCM and JSON) ar
 validated against these Pydantic models when they are loaded.
 """
 
+from collections.abc import ItemsView, KeysView, ValuesView
 from typing import Any
 
 from pydantic import (
@@ -102,3 +103,47 @@ class ParameterDefinition(BaseModel):
 
 class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
     """Pydantic root model for a parameter set: parameter definitions by name."""
+
+    def items(self) -> ItemsView[str, ParameterDefinition]:
+        """Return parameter name-definition pairs.
+
+        Returns:
+            ItemsView[str, ParameterDefinition]: A view of all name-definition pairs.
+        """
+        return self.root.items()
+
+    def keys(self) -> KeysView[str]:
+        """Return the parameter names.
+
+        Returns:
+            KeysView[str]: A view of all parameter names.
+        """
+        return self.root.keys()
+
+    def values(self) -> ValuesView[ParameterDefinition]:
+        """Return the parameter definitions.
+
+        Returns:
+            ValuesView[ParameterDefinition]: A view of all parameter definitions.
+        """
+        return self.root.values()
+
+    def __getitem__(self, key: str) -> ParameterDefinition:
+        """Return the parameter definition with the given name.
+
+        Args:
+            key (str): The name of the parameter.
+
+        Returns:
+            ParameterDefinition: The parameter definition associated with the key.
+        """
+        return self.root[key]
+
+    def __setitem__(self, key: str, value: ParameterDefinition) -> None:
+        """Set or replace a parameter definition by name.
+
+        Args:
+            key (str): The name of the parameter.
+            value (ParameterDefinition): The parameter definition to store.
+        """
+        self.root[key] = value
