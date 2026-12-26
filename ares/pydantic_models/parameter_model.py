@@ -81,10 +81,11 @@ class ParameterDefinition(BaseModel):
 
     @field_validator("value", mode="wrap")
     @classmethod
-    def _summarize_value_errors(
-        cls, value: Any, handler: ValidatorFunctionWrapHandler
-    ) -> Any:
-        """Replace the errors of all union members and list items by a single one.
+    def _validate_value(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        """Validate the value and report a single, readable error.
+
+        The errors of all union members and list items are replaced by one error.
+        Rows of different lengths are rejected, because they are no valid 2D array.
 
         Args:
             value (Any): Value to validate.
@@ -94,11 +95,17 @@ class ParameterDefinition(BaseModel):
             Any: The validated value.
         """
         try:
-            return handler(value)
+            result = handler(value)
         except ValidationError as e:
             raise ValueError(
                 "must be a scalar, a 1D list or a 2D list of numbers, texts or booleans"
             ) from e
+
+        if isinstance(result, list):
+            row_lengths = {len(row) for row in result if isinstance(row, list)}
+            if len(row_lengths) > 1:
+                raise ValueError("all rows of a 2D list must have the same length")
+        return result
 
 
 class ParameterModel(RootModel[dict[str, ParameterDefinition]]):

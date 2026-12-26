@@ -62,3 +62,15 @@ def test_parameterdefinition_invalid_value_gives_single_error(value):
     with pytest.raises(ValidationError, match="must be a scalar") as exc_info:
         ParameterDefinition(value=value)
     assert exc_info.value.error_count() == 1
+
+
+@pytest.mark.parametrize("value", [[[1, 2], [3]], [[1, 2], []]])
+def test_parameterdefinition_uneven_rows_raises(value):
+    """2D lists with rows of different lengths are rejected with one readable error.
+
+    Args:
+        value (list[list[int]]): 2D list with rows of different lengths.
+    """
+    with pytest.raises(ValidationError, match="must have the same length") as exc_info:
+        ParameterDefinition(value=value)
+    assert exc_info.value.error_count() == 1
