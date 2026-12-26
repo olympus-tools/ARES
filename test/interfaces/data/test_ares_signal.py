@@ -107,6 +107,25 @@ def test_ares_signal_init_parametrized(label, timestamps, data):
     assert isinstance(test_signal.fs, np.float32)
 
 
+def test_ares_signal_init_keeps_uneven_timestamps():
+    """Test that gaps and uneven spacing are preserved."""
+    timestamps = np.array([0.0, 1.0, 1.5, 7.0], dtype=np.float32)
+
+    signal = AresSignal(label="gap", timestamps=timestamps, value=np.arange(4))
+
+    assert np.array_equal(signal.timestamps, timestamps)
+
+
+def test_ares_signal_init_copies_timestamps():
+    """Test that signals created from one time array do not share it."""
+    timestamps = np.array([0.0, 1.0, 2.0], dtype=np.float32)
+    signal = AresSignal(label="copy", timestamps=timestamps, value=np.arange(3))
+
+    timestamps[0] = -1.0
+
+    assert signal.timestamps[0] == 0.0
+
+
 # TEST: AresSignal input validation
 def test_ares_signal_wrong_timestamps_type():
     """

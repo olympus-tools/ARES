@@ -728,3 +728,26 @@ def test_ares_mf4handler_dtype_map_unmapped_dtype_raises():
     handler = MF4Handler(file_path=None)
     with pytest.raises(KeyError):
         handler.add(data=[signal])
+
+
+# TEST: timestamps of recordings with gaps
+def test_ares_mf4handler_gap_survives_save_and_load(tmp_path: Path):
+    """Reading and writing a recording with a gap keeps all timestamps.
+
+    Args:
+        tmp_path (Path): Temporary directory for the mf4 files.
+    """
+    timestamps = np.delete(np.arange(1001), np.arange(300, 500)) * np.float32(0.01)
+    signal = AresSignal(
+        label="gap", timestamps=timestamps, value=np.arange(len(timestamps))
+    )
+    first_path = tmp_path / "first.mf4"
+    second_path = tmp_path / "second.mf4"
+
+    MF4Handler(file_path=None, data=[signal])._save(first_path)
+    first_read = MF4Handler(file_path=first_path).get(["gap"])
+    MF4Handler(file_path=None, data=first_read)._save(second_path)
+    second_read = MF4Handler(file_path=second_path).get(["gap"])
+
+    assert np.array_equal(second_read[0].timestamps, signal.timestamps)
+    assert np.array_equal(second_read[0].value, signal.value)

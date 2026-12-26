@@ -71,28 +71,15 @@ class AresSignal:
     unit: str | None = None
 
     def __post_init__(self):
-        """Validate, cast, and regularize timestamps after initialization.
+        """Validate and cast timestamps after initialization.
 
-        Casts ``timestamps`` to ``np.float32`` if needed, then makes the
-        timestamps equidistant using ``np.linspace()`` while preserving length,
-        minimum, and maximum values. Finally validates that ``timestamps`` has
-        a floating-point dtype, is one-dimensional, and that its length matches
-        the first dimension of ``value``.
+        Copies ``timestamps`` and casts them to ``np.float32``. Gaps and uneven
+        spacing of a recording are preserved. Finally validates that
+        ``timestamps`` has a floating-point dtype, is one-dimensional, and that
+        its length matches the first dimension of ``value``.
         """
 
-        self.timestamps = np.asarray(self.timestamps)
-
-        if self.timestamps.shape[0] > 1:
-            self.timestamps = np.linspace(
-                self.timestamps[0],
-                self.timestamps[-1],
-                len(self.timestamps),
-                dtype=np.float32,
-            )
-        else:
-            self.timestamps = self._cast(
-                self.timestamps, np.float32, input_type="timestamps"
-            )
+        self.timestamps = np.array(self.timestamps, dtype=np.float32)
 
         if not np.issubdtype(self.timestamps.dtype, np.floating):
             logger.error(

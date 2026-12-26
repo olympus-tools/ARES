@@ -828,3 +828,20 @@ def test_resample_dropouts_within_tolerance_keep_samples():
     assert np.array_equal(result.value[:998], signal.value)
     assert np.array_equal(result.value[998:], np.full(3, 1000, dtype=np.float32))
     assert np.allclose(result.timestamps, np.arange(1001) * 0.01)
+
+
+@pytest.mark.parametrize("resample_tolerance", [None, 0, 5])
+def test_resample_large_gap_keeps_event_time(resample_tolerance):
+    """Events after a gap larger than the tolerance must keep their time.
+
+    Args:
+        resample_tolerance (int | None): Tolerated deviation in samples.
+    """
+    signal = _make_signal_with_dropouts(list(range(300, 500)))
+
+    result = AresDataInterface._resample(
+        [signal], stepsize=10, resample_tolerance=resample_tolerance
+    )[0]
+
+    event_idx = np.argmin(np.abs(result.value - 950))
+    assert result.timestamps[event_idx] == pytest.approx(9.5, abs=1e-5)
