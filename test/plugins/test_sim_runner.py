@@ -47,6 +47,7 @@ import pytest
 from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
+from ares.interface.plugin.ares_plugin_interface import AresPluginInterface
 from ares.plugins.simunit import simunit as simunit_module
 from ares.plugins.simunit.sim_interface import (
     GFUNCTYPE,
@@ -1202,6 +1203,42 @@ def test_library_that_cannot_be_unloaded_is_reported(monkeypatch, tmp_path, capl
 
     assert "could not be unloaded" in caplog.text
     assert "-fno-gnu-unique" in caplog.text
+
+
+def test_library_that_cannot_be_unloaded_is_reported_across_elements(
+    monkeypatch, tmp_path, caplog
+):
+    """The warning must survive that the plugin module is executed per element.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets environment and class attributes.
+        tmp_path (Path): Temporary directory of the test.
+        caplog (pytest.LogCaptureFixture): Captures the warning.
+    """
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(AresDataInterface, "cache", {})
+    monkeypatch.setattr(AresDataInterface, "tmp_hash_lists", [])
+    # unique symbols are shared process-wide, so the name must differ from other tests
+    source = CPP_ACCUMULATOR.replace("state", "element_state")
+    lib_path = _build_accumulator(tmp_path, source=source, flags=("-x", "c++"))
+    element = SimUnitElement.model_construct(
+        name="accumulator",
+        file_path=lib_path,
+        data_dictionary=lib_path.with_suffix(".dd.json"),
+        parameter_obj=[],
+        data_obj=[[AresDataInterface.create(data=_accumulator_input())]],
+        source_priority=[],
+        stepsize=1000,
+    )
+
+    AresPluginInterface(plugin_input=element)
+    assert "could not be unloaded" not in caplog.text
+    if not SimUnit._is_library_loaded(lib_path):
+        pytest.skip("The compiler does not create unique symbols.")
+    AresPluginInterface(plugin_input=element)
+
+    assert "could not be unloaded" in caplog.text
 
 
 def test_library_in_use_by_another_unit_is_not_reported(

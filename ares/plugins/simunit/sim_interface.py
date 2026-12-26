@@ -61,6 +61,8 @@ COMPILER_CANDIDATES = ("cc", "gcc", "clang")
 GFUNCTYPE = ctypes.CFUNCTYPE(None)  # GlobalSimFunc
 PROGRESS_CB = ctypes.CFUNCTYPE(None, ctypes.c_int)  # ProgressCb(int step_idx)
 
+UNLOADABLE_LIBRARIES: set[Path] = set()
+
 
 class CSignalMapping(ctypes.Structure):
     """Struct connecting ARES data memory and a simulation unit global.
