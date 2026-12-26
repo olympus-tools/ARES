@@ -428,9 +428,9 @@ class SimUnit:
 
         sim_result: dict[str, AresSignal] = {}
         if data:
-            timestamps = np.array(data[0].timestamps, dtype=np.float32)
+            timestamps = np.array(data[0].timestamps, dtype=np.float64)
         else:
-            timestamps = np.zeros((1,), dtype=np.float32)
+            timestamps = np.zeros((1,), dtype=np.float64)
         time_steps = len(timestamps)
 
         # mapping and casting of signal list

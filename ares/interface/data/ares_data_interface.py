@@ -465,8 +465,8 @@ class AresDataInterface(ABC):
             logger.error("Resampling requires a valid stepsize.")
             raise ValueError
 
-        latest_start_time = np.float32(0.0)
-        earliest_end_time = np.float32(np.inf)
+        latest_start_time = np.float64(0.0)
+        earliest_end_time = np.float64(np.inf)
 
         # Determine the common overlap across all signals.
         for signal in data:
@@ -482,8 +482,9 @@ class AresDataInterface(ABC):
             latest_start_time,
             earliest_end_time,
             num_samples,
-            dtype=np.float32,
+            dtype=np.float64,
         )
+        cut_margin = 0.01 * stepsize / 1000.0
 
         processed_data: list[AresSignal] = []
 
@@ -493,8 +494,8 @@ class AresDataInterface(ABC):
 
         for signal in data:
             signal_cut = signal.cut(
-                start=timestamps_resample[0],
-                end=timestamps_resample[-1],
+                start=timestamps_resample[0] - cut_margin,
+                end=timestamps_resample[-1] + cut_margin,
                 mode="time",
             )
 

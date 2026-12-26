@@ -64,12 +64,12 @@ def test_ares_signal_init():
 
     assert test_signal.label == "test_signal"
     assert isinstance(test_signal.timestamps, np.ndarray)
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert len(test_signal.timestamps) == 4
     assert isinstance(test_signal.value, np.ndarray)
     assert np.issubdtype(test_signal.value.dtype, np.int64)
     assert len(test_signal.value) == 4
-    assert isinstance(test_signal.fs, np.float32)
+    assert isinstance(test_signal.fs, np.float64)
     assert test_signal.fs == 1
 
 
@@ -102,11 +102,11 @@ def test_ares_signal_init_parametrized(label, timestamps, data):
 
     assert test_signal.label == label
     assert isinstance(test_signal.timestamps, np.ndarray)
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert len(test_signal.timestamps) == data_length
     assert isinstance(test_signal.value, np.ndarray)
     assert len(test_signal.value) == data_length
-    assert isinstance(test_signal.fs, np.float32)
+    assert isinstance(test_signal.fs, np.float64)
 
 
 def test_ares_signal_init_keeps_uneven_timestamps():
@@ -116,6 +116,16 @@ def test_ares_signal_init_keeps_uneven_timestamps():
     signal = AresSignal(label="gap", timestamps=timestamps, value=np.arange(4))
 
     assert np.array_equal(signal.timestamps, timestamps)
+
+
+def test_ares_signal_init_keeps_late_timestamps_distinct():
+    """Test that samples 1 ms apart stay distinct at 20,000 s."""
+    timestamps = 20_000 + np.arange(2000) * 0.001
+
+    signal = AresSignal(label="late", timestamps=timestamps, value=np.arange(2000))
+
+    assert np.array_equal(signal.timestamps, timestamps)
+    assert len(np.unique(signal.timestamps)) == 2000
 
 
 def test_ares_signal_init_copies_timestamps():
@@ -139,12 +149,12 @@ def test_ares_signal_wrong_timestamps_type():
         value=np.array([1, 2, 3, 4], dtype=np.float32),
     )
 
-    assert np.issubdtype(signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(signal.timestamps.dtype, np.float64)
     assert np.array_equal(signal.timestamps, np.array([1, 2, 3, 4], dtype=np.float32))
 
 
 def test_ares_signal_converts_list_timestamps():
-    """Test that list timestamps are normalized to a float32 NumPy array."""
+    """Test that list timestamps are normalized to a float64 NumPy array."""
     signal = AresSignal(
         label="test_signal",
         timestamps=[0, 1, 2],
@@ -152,8 +162,8 @@ def test_ares_signal_converts_list_timestamps():
     )
 
     assert isinstance(signal.timestamps, np.ndarray)
-    assert signal.timestamps.dtype == np.dtype(np.float32)
-    assert signal.fs == np.float32(1)
+    assert signal.timestamps.dtype == np.dtype(np.float64)
+    assert signal.fs == np.float64(1)
 
 
 def test_ares_signal_wrong_dimension():
@@ -411,7 +421,7 @@ def test_ares_signal_wrong_timestamps_type():
         value=np.array([1, 2, 3, 4], dtype=np.float32),
     )
 
-    assert np.issubdtype(signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(signal.timestamps.dtype, np.float64)
     assert np.array_equal(signal.timestamps, np.array([1, 2, 3, 4], dtype=np.float32))
 
 
@@ -543,13 +553,13 @@ def test_ares_signal_init_single_timestamp():
     )
 
     assert test_signal.timestamps.shape == (1,)
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert np.array_equal(test_signal.timestamps, np.array([5.0], dtype=np.float32))
 
 
 def test_ares_signal_init_single_timestamp_cast():
     """
-    Test that a single integer timestamp is cast to float32.
+    Test that a single integer timestamp is cast to float64.
     """
     test_signal = AresSignal(
         label="single_cast",
@@ -557,7 +567,7 @@ def test_ares_signal_init_single_timestamp_cast():
         value=np.array([7], dtype=np.float32),
     )
 
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert np.array_equal(test_signal.timestamps, np.array([3.0], dtype=np.float32))
 
 
@@ -610,6 +620,29 @@ def test_ares_signal_resample_unsupported_method():
     )
 
     assert resampled is None
+
+
+# TEST: AresSignal resampling precision
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_ares_signal_resample_keeps_value_precision(method, dtype):
+    """Test that values are calculated in float64 and keep their dtype.
+
+    Args:
+        method (str): Resample method.
+        dtype (type[np.floating]): Data type of the signal values.
+    """
+    latitude = 48.123456789
+    signal = AresSignal(
+        label="latitude",
+        timestamps=np.arange(50.0),
+        value=np.full(50, latitude, dtype=dtype),
+    )
+
+    result = signal.resample(np.arange(0.5, 49.0), method=method)
+
+    assert result.dtype == dtype
+    assert np.allclose(result.value, dtype(latitude), rtol=1e-14, atol=0.0)
 
 
 # TEST: AresSignal resampling fallback to linear

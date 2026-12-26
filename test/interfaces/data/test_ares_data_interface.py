@@ -209,7 +209,7 @@ class TestAresDataInterfaceCalculateHash:
         assert len(hash_result) == 64
         assert (
             hash_result
-            == "699715526fd228d1e9e952be2c6dfe63b3510fc3814f2906e5d91cacfc574975"
+            == "fbd1ffa8274c8a6e8d39ea8b91eb7e92cfa852c522c6d574482c8dcefd0e5825"
         )
 
     def test_calculate_hash_no_args_raises(self):
@@ -845,3 +845,18 @@ def test_resample_large_gap_keeps_event_time(resample_tolerance):
 
     event_idx = np.argmin(np.abs(result.value - 950))
     assert result.timestamps[event_idx] == pytest.approx(9.5, abs=1e-5)
+
+
+def test_resample_rounding_errors_do_not_shift_samples():
+    """Signals of one raster stay aligned if their time differs by rounding errors."""
+    timestamps = 20_000 + np.arange(1001) * 0.01
+    value = np.arange(1001, dtype=np.float32)
+    signals = [
+        AresSignal(label="early", timestamps=timestamps, value=value),
+        AresSignal(label="late", timestamps=timestamps + 1e-9, value=value),
+    ]
+
+    result = AresDataInterface._resample(signals, stepsize=10, resample_tolerance=1)
+
+    assert np.array_equal(result[0].value, value)
+    assert np.array_equal(result[1].value, value)
