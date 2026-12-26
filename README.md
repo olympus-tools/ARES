@@ -213,7 +213,7 @@ Executes a compiled dynamic library (e.g., `.dll`, `.so`). This can represent an
 | `vstack_pattern` | No | <nobr>`list[str] \| list[dict]`</nobr> | | List of regular expressions to stack signals into arrays. Using the **dict** version enables `signal_name` and `axes`, a list of regex group numbers used as stacking axes. |
 | `transpose_parameter` | No | `bool` | `false`, `true` | Optional transposing of 2D parameters. `false` is the default and does not transpose; `true` transposes. |
 | `resample_method`  | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling signals. Defaults to `"linear"`. |
-| `resample_tolerance` | No       | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling, see [Recordings with dropouts](#recordings-with-dropouts). Must be ≥ 0. |
+| `resample_tolerance` | No       | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling. Must be ≥ 0. |
 
 #### Custom Plugin (`type="plugin"`)
 
@@ -244,7 +244,7 @@ Merges data and parameters from multiple workflow elements by creating all possi
 | `transpose_parameter` | No         | `bool`       | `false`, `true`            | Optional transposing of 2D parameters. `false` is the default and does not transpose; `true` transposes. |
 | `stepsize`                 | No         | `int`       |                     | Resampling step size in ms applied to merged data.  |
 | `resample_method`          | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling merged signals. Defaults to `"linear"`. |
-| `resample_tolerance`       | No         | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling, see [Recordings with dropouts](#recordings-with-dropouts). Must be ≥ 0. |
+| `resample_tolerance`       | No         | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling. Must be ≥ 0. |
 
 ## 7. Examples
 
