@@ -4,3 +4,4 @@
 [submodule "submodules/mati"]
 	path = submodules/mati
 	url = https://github.com/olympus-tools/MATI.git
+	branch = master
