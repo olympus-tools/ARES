@@ -800,3 +800,31 @@ def test_select_by_source_priority_falls_back_without_pipeline_sources(caplog):
     assert selected == [signals[0]]
     assert "source_a" in caplog.text
     assert "source_b" in caplog.text
+
+
+def _make_signal_with_dropouts(dropped_samples: list[int]) -> AresSignal:
+    """Create a 10 ms signal of 10 s length whose value is the true sample index.
+
+    Args:
+        dropped_samples (list[int]): Sample indices missing in the recording.
+
+    Returns:
+        AresSignal: Signal without the dropped samples.
+    """
+    sample_index = np.delete(np.arange(1001), dropped_samples)
+    return AresSignal(
+        label="recording",
+        timestamps=sample_index * 0.01,
+        value=sample_index.astype(np.float32),
+    )
+
+
+def test_resample_dropouts_within_tolerance_keep_samples():
+    """Small dropouts within the tolerance must not alter the recorded samples."""
+    signal = _make_signal_with_dropouts([200, 500, 700])
+
+    result = AresDataInterface._resample([signal], stepsize=10, resample_tolerance=5)[0]
+
+    assert np.array_equal(result.value[:998], signal.value)
+    assert np.array_equal(result.value[998:], np.full(3, 1000, dtype=np.float32))
+    assert np.allclose(result.timestamps, np.arange(1001) * 0.01)
