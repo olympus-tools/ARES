@@ -40,6 +40,7 @@ import pytest
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.jsonparam_handler import JSONParamHandler
+from ares.pydantic_models.parameter_model import ParameterModel
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "parameter"
 
@@ -66,13 +67,14 @@ class TestJSONParamHandlerInit:
     def test_init_from_file(self, tmp_path):
         data = {"p1": {"value": [1.0, 2.0], "unit": "m/s"}}
         handler = JSONParamHandler(file_path=_write_json(tmp_path, data))
-        assert handler.parameter == data
+        assert isinstance(handler.parameter, ParameterModel)
+        assert handler.parameter.model_dump(exclude_unset=True) == data
         assert handler.hash != "empty_instance_no_hash"
 
     def test_init_from_parameters(self):
         parameter = AresParameter(label="p1", value=np.array([1.0, 2.0]), unit="m/s")
         handler = JSONParamHandler(parameters=[parameter])
-        assert handler.parameter == {
+        assert handler.parameter.model_dump(exclude_unset=True) == {
             "p1": {
                 "description": None,
                 "name_breakpoints_1": None,
@@ -82,6 +84,54 @@ class TestJSONParamHandlerInit:
                 "value": [1.0, 2.0],
             }
         }
+
+    @pytest.mark.parametrize(
+        "entry, location",
+        [
+            ({"vaule": 1.5}, "bad.value"),
+            ({}, "bad.value"),
+            ({"value": None}, "bad.value"),
+            ({"value": 1.5, "unti": "Nm"}, "bad.unti"),
+            (1.5, "bad"),
+        ],
+        ids=["typo", "empty", "null", "unknown_field", "no_object"],
+    )
+    def test_init_invalid_parameter_raises(self, tmp_path, entry, location):
+        """An invalid parameter is rejected, naming the parameter and the file.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+            entry (Any): Invalid parameter entry.
+            location (str): Expected parameter and field in the error message.
+        """
+        parameter_file = _write_json(tmp_path, {"good": {"value": 0}, "bad": entry})
+        with pytest.raises(ValueError, match="validation error") as exc_info:
+            JSONParamHandler(file_path=parameter_file)
+        assert f"\n{location}\n" in str(exc_info.value)
+        assert "\ngood" not in str(exc_info.value)
+        assert str(parameter_file) in str(exc_info.value)
+        assert not AresParamInterface.cache
+
+    def test_init_no_object_raises(self, tmp_path):
+        """A file without parameters by name is rejected.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+        """
+        with pytest.raises(ValueError, match="Input should be a valid dictionary"):
+            JSONParamHandler(file_path=_write_json(tmp_path, [{"value": 1.5}]))
+
+    def test_init_reads_saved_file(self, tmp_path):
+        """A file written by ARES is valid and can be read again.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+        """
+        parameter = AresParameter(label="p1", value=np.array([1.0, 2.0]), unit="m/s")
+        handler = JSONParamHandler(parameters=[parameter])
+        handler._save(tmp_path / "out.json")
+        result = JSONParamHandler(file_path=tmp_path / "out.json")
+        assert result.parameter == handler.parameter
 
 
 class TestJSONParamHandlerGet:
@@ -173,8 +223,8 @@ class TestJSONParamHandlerAdd:
                 AresParameter(label="b", value=np.array(3.0), unit="Nm"),
             ]
         )
-        assert handler.parameter["a"]["value"] == 2.0
-        assert handler.parameter["b"] == {
+        assert handler.parameter["a"].value == 2.0
+        assert handler.parameter["b"].model_dump(exclude_unset=True) == {
             "description": None,
             "name_breakpoints_1": None,
             "name_breakpoints_2": None,
@@ -182,6 +232,18 @@ class TestJSONParamHandlerAdd:
             "unit": "Nm",
             "value": 3.0,
         }
+
+    def test_add_unsupported_dimensions_raises(self):
+        """An invalid value is rejected, naming the parameter, and nothing is added."""
+        handler = JSONParamHandler()
+        parameters = [
+            AresParameter(label="good", value=np.array(1.0)),
+            AresParameter(label="bad", value=np.zeros((2, 2, 2))),
+        ]
+        with pytest.raises(ValueError, match="must be a scalar") as exc_info:
+            handler.add(parameters=parameters)
+        assert "\nbad.value\n" in str(exc_info.value)
+        assert not handler.parameter.keys()
 
 
 class TestJSONParamHandlerSave:

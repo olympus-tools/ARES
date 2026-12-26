@@ -34,130 +34,130 @@ limitations under the License:
 """
 parameter_model.py
 
-Defines the Pydantic models for parameter validation and unified structure
-for both DCM and JSON inputs.
+Central definition of a parameter in ARES. All parameter files (DCM and JSON) are
+validated against these Pydantic models when they are loaded.
 """
 
-from enum import Enum
-from typing import Annotated, Literal
+from collections.abc import ItemsView, KeysView, ValuesView
+from typing import Any
 
-from pydantic import BaseModel, Field, RootModel
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    RootModel,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
 
-from ares.plugins.simunit.simunit import SimUnit
+from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
-DataType = Enum("DataType", list(SimUnit.DATATYPES.keys()))
+type ScalarValue = bool | int | float | str
+type ParameterValue = ScalarValue | list[ScalarValue] | list[list[ScalarValue]]
 
 
-class BaseParameter(BaseModel):
-    """Base Pydantic model shared by all parameter types."""
+class ParameterDefinition(BaseModel):
+    """Pydantic model for a single parameter, independent of the file format.
 
+    Attributes:
+        value (ParameterValue): Scalar, 1D list or 2D list. Maps are stored as
+            `value[x][y]`.
+        description (str | None): Textual description.
+        unit (str | None): Physical unit.
+        source (str | None): Origin of the parameter.
+        name_breakpoints_1 (str | None): Name of the first breakpoint axis.
+        name_breakpoints_2 (str | None): Name of the second breakpoint axis.
+        dcm_keyword (str | None): Keyword of the parameter in a DCM file.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: ParameterValue
     description: str | None = None
     unit: str | None = None
-
-    class Config:
-        extra = "forbid"
-
-
-class ScalarParameter(BaseParameter):
-    """Pydantic model for a scalar (0-dimensional) parameter."""
-
-    type: Literal["scalar"] = Field("scalar")
-    value: int | float | str | bool
-
-
-class Array1DParameter(BaseParameter):
-    """Pydantic model for a one-dimensional array parameter."""
-
-    type: Literal["array1d"] = Field("array1d")
-    name_breakpoints_1: str | None = None
-    value: list[int | float]
-
-
-class Array2DParameter(BaseParameter):
-    """Pydantic model for a two-dimensional array parameter."""
-
-    type: Literal["array2d"] = Field("array2d")
+    source: str | None = None
     name_breakpoints_1: str | None = None
     name_breakpoints_2: str | None = None
-    value: list[list[int | float]]
+    dcm_keyword: str | None = None
 
+    @field_validator("value", mode="wrap")
+    @classmethod
+    @typechecked
+    def _validate_value(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        """Validate the value and report a single, readable error.
 
-# Union type
-ParameterElement = Annotated[
-    ScalarParameter | Array1DParameter | Array2DParameter,
-    Field(discriminator="type"),
-]
-
-
-class ParameterModel(RootModel):
-    """Pydantic root model representing a parameter set as a mapping of parameter names to parameter elements."""
-
-    root: dict[str, ParameterElement]
-
-    def __getitem__(self, key: str) -> ParameterElement:
-        """Return the parameter element with the given name.
+        The errors of all union members and list items are replaced by one error.
+        Rows of different lengths are rejected, because they are no valid 2D array.
 
         Args:
-            key (str): The name of the parameter element to retrieve.
+            value (Any): Value to validate.
+            handler (ValidatorFunctionWrapHandler): Default validation of the field.
 
         Returns:
-            ParameterElement: The parameter element associated with the key.
+            Any: The validated value.
         """
-        return self.root[key]
+        try:
+            result = handler(value)
+        except ValidationError as e:
+            raise ValueError(
+                "must be a scalar, a 1D list or a 2D list of numbers, texts or booleans"
+            ) from e
 
-    def __setitem__(self, key: str, value: ParameterElement) -> None:
-        """Set or replace a parameter element by name.
+        if isinstance(result, list):
+            row_lengths = {len(row) for row in result if isinstance(row, list)}
+            if len(row_lengths) > 1:
+                raise ValueError("all rows of a 2D list must have the same length")
+        return result
 
-        Args:
-            key (str): The name of the parameter element.
-            value (ParameterElement): The parameter element to store.
-        """
-        self.root[key] = value
 
-    def __delitem__(self, key: str) -> None:
-        """Delete a parameter element by name.
+class ParameterModel(RootModel[dict[str, ParameterDefinition]]):
+    """Pydantic root model for a parameter set: parameter definitions by name."""
 
-        Args:
-            key (str): The name of the parameter element to delete.
-        """
-        del self.root[key]
-
-    def __iter__(self):
-        """Iterate over parameter element names.
+    @typechecked
+    def items(self) -> ItemsView[str, ParameterDefinition]:
+        """Return parameter name-definition pairs.
 
         Returns:
-            Iterator[str]: An iterator over the parameter element keys.
-        """
-        return iter(self.root)
-
-    def __len__(self) -> int:
-        """Return the number of parameter elements.
-
-        Returns:
-            int: The total count of parameter elements in this model.
-        """
-        return len(self.root)
-
-    def items(self):
-        """Return parameter name–element pairs.
-
-        Returns:
-            ItemsView[str, ParameterElement]: A view of all name–element pairs.
+            ItemsView[str, ParameterDefinition]: A view of all name-definition pairs.
         """
         return self.root.items()
 
-    def values(self):
-        """Return the parameter elements.
+    @typechecked
+    def keys(self) -> KeysView[str]:
+        """Return the parameter names.
 
         Returns:
-            ValuesView[ParameterElement]: A view of all parameter elements.
+            KeysView[str]: A view of all parameter names.
+        """
+        return self.root.keys()
+
+    @typechecked
+    def values(self) -> ValuesView[ParameterDefinition]:
+        """Return the parameter definitions.
+
+        Returns:
+            ValuesView[ParameterDefinition]: A view of all parameter definitions.
         """
         return self.root.values()
 
-    def keys(self):
-        """Return the parameter element names.
+    @typechecked
+    def __getitem__(self, key: str) -> ParameterDefinition:
+        """Return the parameter definition with the given name.
+
+        Args:
+            key (str): The name of the parameter.
 
         Returns:
-            KeysView[str]: A view of all parameter element names.
+            ParameterDefinition: The parameter definition associated with the key.
         """
-        return self.root.keys()
+        return self.root[key]
+
+    @typechecked
+    def __setitem__(self, key: str, value: ParameterDefinition) -> None:
+        """Set or replace a parameter definition by name.
+
+        Args:
+            key (str): The name of the parameter.
+            value (ParameterDefinition): The parameter definition to store.
+        """
+        self.root[key] = value

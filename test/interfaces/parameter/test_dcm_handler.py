@@ -35,10 +35,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from dcmi.core.dcmi import DCMI
 
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.interface.parameter.dcm_handler import DCMHandler
+from ares.pydantic_models.parameter_model import ParameterModel
 from ares.pydantic_models.workflow_model import ParameterElement
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "parameter"
@@ -59,7 +61,38 @@ def _save_and_read(
     handler = DCMHandler(file_path=None)
     handler.add(parameters=parameters)
     handler._save(output_path=output_path, meta_data={})
-    return DCMHandler(file_path=output_path).parameter
+    return DCMHandler(file_path=output_path).parameter.model_dump()
+
+
+# TEST: DCMHandler init
+@pytest.mark.parametrize(
+    "file_name", ["parameterset_example_1.dcm", "parameterset_example_2.dcm"]
+)
+def test_dcmhandler_init_keeps_dcmi_content(file_name):
+    """The validation accepts all fields of DCMI and does not change them.
+
+    Args:
+        file_name (str): Name of the example file.
+    """
+    file_path = EXAMPLES / file_name
+    expected = DCMI(file_path=file_path).parameter
+    assert expected
+    result = DCMHandler(file_path=file_path).parameter
+    assert isinstance(result, ParameterModel)
+    assert result.model_dump(exclude_unset=True) == expected
+
+
+def test_dcmhandler_init_missing_value_raises(tmp_path):
+    """A parameter without value is rejected, naming the parameter and the file.
+
+    Args:
+        tmp_path (Path): Temporary directory for the parameter file.
+    """
+    file_path = tmp_path / "params.dcm"
+    file_path.write_text('FESTWERT gain\n  EINHEIT_W "Nm"\nEND\n')
+    with pytest.raises(ValueError, match="gain") as exc_info:
+        DCMHandler(file_path=file_path)
+    assert str(file_path) in str(exc_info.value)
 
 
 class TestDCMHandlerSave:
@@ -119,12 +152,17 @@ class TestDCMHandlerSave:
         assert result["p1"]["dcm_keyword"] == expected
         assert result["p1"]["value"] == value
 
-    def test_save_unsupported_dimensions(self, tmp_path):
-        """No file is written for values with more than two dimensions."""
+    def test_add_unsupported_dimensions_raises(self):
+        """An invalid value is rejected, naming the parameter, and nothing is added."""
         handler = DCMHandler(file_path=None)
-        handler.add(parameters=[AresParameter("p1", np.zeros((2, 2, 2)))])
-        handler._save(output_path=tmp_path / "output.dcm", meta_data={})
-        assert not (tmp_path / "output.dcm").exists()
+        parameters = [
+            AresParameter(label="good", value=np.array(1.0)),
+            AresParameter(label="bad", value=np.zeros((2, 2, 2))),
+        ]
+        with pytest.raises(ValueError, match="must be a scalar") as exc_info:
+            handler.add(parameters=parameters)
+        assert "\nbad.value\n" in str(exc_info.value)
+        assert not handler.parameter.keys()
 
 
 class TestDCMHandlerTranspose:

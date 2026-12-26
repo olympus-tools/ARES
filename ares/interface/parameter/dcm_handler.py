@@ -32,13 +32,14 @@ limitations under the License:
 """
 
 from pathlib import Path
-from typing import Any, override
+from typing import override
 
 import numpy as np
 from dcmi.core.dcmi import DCMI
 
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
+from ares.pydantic_models.parameter_model import ParameterDefinition, ParameterModel
 from ares.utils.decorators import error_msg, safely_run
 from ares.utils.logger import create_logger
 from ares.utils.resolve_label_filter import resolve_label_filter
@@ -58,6 +59,13 @@ class DCMHandler(DCMI, AresParamInterface):
     will automatically return the same cached instance.
     """
 
+    @error_msg(
+        exception_msg="Error in dcm-handler init function.",
+        exception_type=ValueError,
+        log=logger,
+        include_args=["file_path"],
+        exception_map={FileNotFoundError: "DCM parameter file not found."},
+    )
     @typechecked
     def __init__(
         self,
@@ -83,6 +91,7 @@ class DCMHandler(DCMI, AresParamInterface):
             transpose=transpose,
         )
         DCMI.__init__(self, file_path=file_path)
+        self.parameter: ParameterModel = ParameterModel.model_validate(self.parameter)
 
     @override
     @safely_run(
@@ -104,13 +113,16 @@ class DCMHandler(DCMI, AresParamInterface):
                 - meta_data (dict[str, str]): Full metadata dict containing information for handler.
         """
         axis_labels = {
-            parameter.get(name_breakpoints)
+            name_breakpoints
             for parameter in self.parameter.values()
-            for name_breakpoints in ("name_breakpoints_1", "name_breakpoints_2")
+            for name_breakpoints in (
+                parameter.name_breakpoints_1,
+                parameter.name_breakpoints_2,
+            )
         }
         for label, parameter in self.parameter.items():
-            if parameter.get("dcm_keyword") is None:
-                parameter["dcm_keyword"] = DCMHandler._derive_dcm_keyword(
+            if parameter.dcm_keyword is None:
+                parameter.dcm_keyword = DCMHandler._derive_dcm_keyword(
                     parameter=parameter, is_axis=label in axis_labels
                 )
 
@@ -133,8 +145,7 @@ class DCMHandler(DCMI, AresParamInterface):
     ) -> list[AresParameter] | None:
         """Get parameters from the dcm interface.
 
-        Converts internal dcm parameter dictionary to list of AresParameter objects.
-        Uses safe dictionary access to handle missing optional fields.
+        Converts the internal parameter model to a list of AresParameter objects.
 
         Args:
             label_filter (list[str] | None): List of parameter names or patterns to retrieve
@@ -156,11 +167,13 @@ class DCMHandler(DCMI, AresParamInterface):
                 available_elements=list(self.parameter.keys()),
             )
 
-            parameter_tmp = {
-                parameter_name: parameter_value
-                for parameter_name, parameter_value in self.parameter.items()
-                if parameter_name in label_filter
-            }
+            parameter_tmp = ParameterModel(
+                {
+                    parameter_name: parameter_value
+                    for parameter_name, parameter_value in self.parameter.items()
+                    if parameter_name in label_filter
+                }
+            )
         else:
             parameter_tmp = self.parameter
 
@@ -170,21 +183,21 @@ class DCMHandler(DCMI, AresParamInterface):
             result = [
                 AresParameter(
                     label=parameter_name,
-                    value=parameter_value.get("value", 0.0),
-                    name_breakpoints_1=parameter_value.get("name_breakpoints_1", None),
-                    name_breakpoints_2=parameter_value.get("name_breakpoints_2", None),
+                    value=parameter_value.value,
+                    name_breakpoints_1=parameter_value.name_breakpoints_1,
+                    name_breakpoints_2=parameter_value.name_breakpoints_2,
                     source="ARES_DEFAULT_SOURCE",
-                    description=parameter_value.get("description", None),
-                    unit=parameter_value.get("unit", None),
+                    description=parameter_value.description,
+                    unit=parameter_value.unit,
                 )
                 for parameter_name, parameter_value in parameter_tmp.items()
             ]
         else:
             result = []
             for parameter_name, parameter_value in parameter_tmp.items():
-                value = np.array(parameter_value.get("value", 0.0))
-                name_breakpoints_1 = parameter_value.get("name_breakpoints_1", None)
-                name_breakpoints_2 = parameter_value.get("name_breakpoints_2", None)
+                value = np.array(parameter_value.value)
+                name_breakpoints_1 = parameter_value.name_breakpoints_1
+                name_breakpoints_2 = parameter_value.name_breakpoints_2
                 if value.ndim == 2:
                     value = value.T
                     name_breakpoints_1, name_breakpoints_2 = (
@@ -198,8 +211,8 @@ class DCMHandler(DCMI, AresParamInterface):
                         name_breakpoints_1=name_breakpoints_1,
                         name_breakpoints_2=name_breakpoints_2,
                         source="ARES_DEFAULT_SOURCE",
-                        description=parameter_value.get("description", None),
-                        unit=parameter_value.get("unit", None),
+                        description=parameter_value.description,
+                        unit=parameter_value.unit,
                     )
                 )
 
@@ -208,6 +221,7 @@ class DCMHandler(DCMI, AresParamInterface):
     @override
     @error_msg(
         exception_msg="Error in dcm-handler add function.",
+        exception_type=ValueError,
         log=logger,
         include_args=["parameters"],
     )
@@ -215,8 +229,8 @@ class DCMHandler(DCMI, AresParamInterface):
     def add(self, parameters: list[AresParameter], **kwargs) -> None:
         """Add parameters to the dcm interface.
 
-        Converts AresParameter objects to dcm dictionary format and updates
-        the internal parameter dictionary. Updates the instance hash after addition.
+        Converts AresParameter objects to parameter definitions and updates
+        the internal parameter model. Updates the instance hash after addition.
 
         Duplicate parameter labels are automatically removed, keeping the last occurrence.
 
@@ -225,18 +239,24 @@ class DCMHandler(DCMI, AresParamInterface):
             **kwargs (Any): Additional format-specific arguments (unused).
         """
         parameters = AresParamInterface._filter_duplicates(parameters=parameters)
-        for param in parameters:
-            self.parameter[param.label] = {
-                "description": param.description,
-                "name_breakpoints_1": param.name_breakpoints_1,
-                "name_breakpoints_2": param.name_breakpoints_2,
-                "unit": param.unit,
-                "value": param.value.tolist(),
+        new_parameter = ParameterModel.model_validate(
+            {
+                param.label: {
+                    "description": param.description,
+                    "name_breakpoints_1": param.name_breakpoints_1,
+                    "name_breakpoints_2": param.name_breakpoints_2,
+                    "unit": param.unit,
+                    "value": param.value.tolist(),
+                }
+                for param in parameters
             }
+        )
+        for label, definition in new_parameter.items():
+            self.parameter[label] = definition
 
     @staticmethod
     @typechecked
-    def _derive_dcm_keyword(parameter: dict[str, Any], is_axis: bool) -> str:
+    def _derive_dcm_keyword(parameter: ParameterDefinition, is_axis: bool) -> str:
         """Derive the DCM keyword from the value and axes of a parameter.
 
         Curves and maps are written as GRUPPENKENNLINIE and GRUPPENKENNFELD, which
@@ -244,17 +264,20 @@ class DCMHandler(DCMI, AresParamInterface):
         created by DCMI for a curve or map that contains its own axes.
 
         Args:
-            parameter (dict[str, Any]): Parameter in the internal dictionary format.
+            parameter (ParameterDefinition): Parameter without DCM keyword.
             is_axis (bool): Whether another parameter uses this parameter as axis.
 
         Returns:
             str: The DCM keyword.
         """
-        value = parameter["value"]
+        value = parameter.value
         axes = [
-            parameter[name_breakpoints]
-            for name_breakpoints in ("name_breakpoints_1", "name_breakpoints_2")
-            if parameter.get(name_breakpoints) is not None
+            name_breakpoints
+            for name_breakpoints in (
+                parameter.name_breakpoints_1,
+                parameter.name_breakpoints_2,
+            )
+            if name_breakpoints is not None
         ]
 
         if not isinstance(value, list):
@@ -263,8 +286,6 @@ class DCMHandler(DCMI, AresParamInterface):
             return "STUETZSTELLENVERTEILUNG"
 
         ndim = np.ndim(value)
-        if ndim > 2:
-            raise ValueError(f"DCM does not support values with {ndim} dimensions.")
         if len(axes) != ndim:
             return "FESTWERTEBLOCK"
 
