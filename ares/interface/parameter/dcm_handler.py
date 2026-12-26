@@ -239,14 +239,20 @@ class DCMHandler(DCMI, AresParamInterface):
             **kwargs (Any): Additional format-specific arguments (unused).
         """
         parameters = AresParamInterface._filter_duplicates(parameters=parameters)
-        for param in parameters:
-            self.parameter[param.label] = ParameterDefinition(
-                description=param.description,
-                name_breakpoints_1=param.name_breakpoints_1,
-                name_breakpoints_2=param.name_breakpoints_2,
-                unit=param.unit,
-                value=param.value.tolist(),
-            )
+        new_parameter = ParameterModel.model_validate(
+            {
+                param.label: {
+                    "description": param.description,
+                    "name_breakpoints_1": param.name_breakpoints_1,
+                    "name_breakpoints_2": param.name_breakpoints_2,
+                    "unit": param.unit,
+                    "value": param.value.tolist(),
+                }
+                for param in parameters
+            }
+        )
+        for label, definition in new_parameter.items():
+            self.parameter[label] = definition
 
     @staticmethod
     @typechecked

@@ -154,10 +154,15 @@ class TestDCMHandlerSave:
         assert result["p1"]["value"] == value
 
     def test_add_unsupported_dimensions_raises(self):
-        """Values with more than two dimensions are rejected."""
+        """An invalid value is rejected, naming the parameter, and nothing is added."""
         handler = DCMHandler(file_path=None)
-        with pytest.raises(ValueError, match="must be a scalar"):
-            handler.add(parameters=[AresParameter("p1", np.zeros((2, 2, 2)))])
+        parameters = [
+            AresParameter(label="good", value=np.array(1.0)),
+            AresParameter(label="bad", value=np.zeros((2, 2, 2))),
+        ]
+        with pytest.raises(ValueError, match="must be a scalar") as exc_info:
+            handler.add(parameters=parameters)
+        assert "\nbad.value\n" in str(exc_info.value)
         assert not handler.parameter.keys()
 
 

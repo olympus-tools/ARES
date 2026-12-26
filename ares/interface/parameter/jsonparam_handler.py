@@ -39,7 +39,7 @@ import numpy as np
 
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
-from ares.pydantic_models.parameter_model import ParameterDefinition, ParameterModel
+from ares.pydantic_models.parameter_model import ParameterModel
 from ares.utils.decorators import error_msg, safely_run
 from ares.utils.logger import create_logger
 from ares.utils.resolve_label_filter import resolve_label_filter
@@ -239,12 +239,18 @@ class JSONParamHandler(AresParamInterface):
             **kwargs (Any): Additional format-specific arguments (unused)
         """
         parameters = AresParamInterface._filter_duplicates(parameters=parameters)
-        for param in parameters:
-            self.parameter[param.label] = ParameterDefinition(
-                description=param.description,
-                name_breakpoints_1=param.name_breakpoints_1,
-                name_breakpoints_2=param.name_breakpoints_2,
-                source="ARES_DEFAULT_SOURCE",
-                unit=param.unit,
-                value=param.value.tolist(),
-            )
+        new_parameter = ParameterModel.model_validate(
+            {
+                param.label: {
+                    "description": param.description,
+                    "name_breakpoints_1": param.name_breakpoints_1,
+                    "name_breakpoints_2": param.name_breakpoints_2,
+                    "source": "ARES_DEFAULT_SOURCE",
+                    "unit": param.unit,
+                    "value": param.value.tolist(),
+                }
+                for param in parameters
+            }
+        )
+        for label, definition in new_parameter.items():
+            self.parameter[label] = definition

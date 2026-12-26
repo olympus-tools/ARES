@@ -233,6 +233,18 @@ class TestJSONParamHandlerAdd:
             "value": 3.0,
         }
 
+    def test_add_unsupported_dimensions_raises(self):
+        """An invalid value is rejected, naming the parameter, and nothing is added."""
+        handler = JSONParamHandler()
+        parameters = [
+            AresParameter(label="good", value=np.array(1.0)),
+            AresParameter(label="bad", value=np.zeros((2, 2, 2))),
+        ]
+        with pytest.raises(ValueError, match="must be a scalar") as exc_info:
+            handler.add(parameters=parameters)
+        assert "\nbad.value\n" in str(exc_info.value)
+        assert not handler.parameter.keys()
+
 
 class TestJSONParamHandlerSave:
     """Tests for the JSONParamHandler save function."""
