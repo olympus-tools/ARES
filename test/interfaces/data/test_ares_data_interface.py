@@ -918,6 +918,56 @@ def test_resample_keeps_signal_with_nan_outside_overlap():
     assert np.allclose(result[0].value, np.sin(time_short))
 
 
+@pytest.mark.parametrize("resample_tolerance", [0, 5, 100])
+def test_resample_interpolates_without_sample_in_overlap(resample_tolerance):
+    """A signal without a sample in the overlap is resampled despite the tolerance.
+
+    Args:
+        resample_tolerance (int): Tolerated deviation in samples.
+    """
+    time_slow = np.arange(3.0)
+    time_fast = 0.5 + np.arange(4) * 0.01
+    signals = [
+        AresSignal(label="slow", timestamps=time_slow, value=time_slow * 10),
+        AresSignal(label="fast", timestamps=time_fast, value=time_fast),
+    ]
+
+    result = AresDataInterface._resample(
+        signals, stepsize=10, resample_tolerance=resample_tolerance
+    )
+
+    assert [signal.label for signal in result] == ["slow", "fast"]
+    assert np.allclose(result[0].timestamps, time_fast)
+    assert np.allclose(result[0].value, time_fast * 10)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.int64])
+@pytest.mark.parametrize("resample_tolerance", [None, 5])
+def test_resample_removes_signals_without_samples(resample_tolerance, dtype, caplog):
+    """A signal without any samples is removed with a warning.
+
+    Args:
+        resample_tolerance (int | None): Tolerated deviation in samples.
+        dtype (type[np.number]): Data type of the signal values.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    time = np.arange(4) * 0.01
+    signals = [
+        AresSignal(
+            label="empty", timestamps=np.array([]), value=np.array([], dtype=dtype)
+        ),
+        AresSignal(label="valid", timestamps=time, value=time),
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        result = AresDataInterface._resample(
+            signals, stepsize=10, resample_tolerance=resample_tolerance
+        )
+
+    assert [signal.label for signal in result] == ["valid"]
+    assert "The signal could not be resampled." in caplog.text
+
+
 # TEST: AresDataInterface._vstack with several time axes
 def _make_stack_signal(label: str, time_offset: float, source: str) -> AresSignal:
     """Create a 10 ms signal whose inner timestamps are shifted.

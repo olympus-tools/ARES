@@ -455,6 +455,7 @@ class AresDataInterface(ABC):
                 tolerance, the samples are kept unchanged and only cut or padded at
                 the end. This allows to re-simulate recordings with single dropouts
                 1:1, but every dropout moves later samples one time step earlier.
+                Signals without a sample in the overlap are always resampled.
                 Defaults to None, which forces resampling for all signals.
 
         Returns:
@@ -503,7 +504,11 @@ class AresDataInterface(ABC):
 
             sample_deviation = abs(signal_cut.shape[0] - len(timestamps_resample))
 
-            if resample_tolerance is None or sample_deviation > resample_tolerance:
+            if (
+                resample_tolerance is None
+                or signal_cut.shape[0] == 0
+                or sample_deviation > resample_tolerance
+            ):
                 signal_processed = signal.resample(
                     timestamps_resampled=timestamps_resample,
                     method=resample_method,
@@ -540,9 +545,7 @@ class AresDataInterface(ABC):
                         signal_processed = signal_cut.padding(
                             samples_to_add=len(timestamps_resample)
                             - signal_cut.shape[0],
-                            pad_value=signal_cut.value[-1]
-                            if signal_cut.shape[0] > 0
-                            else 0,
+                            pad_value=signal_cut.value[-1],
                         )
                 else:
                     signal_processed = signal_cut
