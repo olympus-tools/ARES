@@ -49,6 +49,7 @@ def test_cache_dir_uses_override_and_expands_home(monkeypatch, tmp_path):
     """ARES_CACHE overrides the platform-specific cache directory."""
     monkeypatch.setenv(cache.CACHE_ENV, "~/ares-cache")
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # used instead on Windows
 
     assert cache.ares_cache_dir() == tmp_path / "ares-cache"
 

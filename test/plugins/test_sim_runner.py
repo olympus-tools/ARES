@@ -44,16 +44,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
+from ares.interface.plugin.ares_plugin_interface import AresPluginInterface
 from ares.plugins.simunit import simunit as simunit_module
 from ares.plugins.simunit.sim_interface import (
     GFUNCTYPE,
+    UNLOADABLE_LIBRARIES,
     SignalBinding,
     SignalListBuffer,
     SimulationRunner,
 )
-from ares.plugins.simunit.simunit import SimUnit, _StepProgress
+from ares.plugins.simunit.simunit import SimUnit, _StepProgress, ares_plugin
+from ares.pydantic_models.workflow_model import SimUnitElement
 
 C_SIM_UNIT = r"""
 #include <stdint.h>
@@ -938,6 +942,378 @@ def test_missing_dd_variables_raise_listing_all_of_them(
 
     with pytest.raises(ValueError, match=r"g_missing_in, g_missing_out"):
         SimUnit(file_path=built_sim_unit, dd_path=dd_path)
+
+
+# TEST: SimUnit library reload
+@pytest.fixture(autouse=True)
+def _forget_unloadable_libraries():
+    """Hides libraries of earlier tests, which would trigger the warning as well."""
+    UNLOADABLE_LIBRARIES.clear()
+
+
+C_ACCUMULATOR = r"""
+float acc_in = 0.0f;
+float acc_out = 0.0f;
+float acc_gain = 1.0f;
+static float state = 0.0f;
+
+void ares_simunit(void) {
+  state += acc_in * acc_gain;
+  acc_out = state;
+}
+"""
+
+# the function-local static has unique linkage when built by GCC on Linux
+CPP_ACCUMULATOR = r"""
+extern "C" {
+float acc_in = 0.0f;
+float acc_out = 0.0f;
+float acc_gain = 1.0f;
+}
+
+inline float& state() {
+  static float value = 0.0f;
+  return value;
+}
+
+extern "C" void ares_simunit(void) {
+  state() += acc_in * acc_gain;
+  acc_out = state();
+}
+"""
+
+ACCUMULATOR_DD = {
+    "signals": {
+        "acc_in": {"type": "in", "datatype": "float", "size": []},
+        "acc_out": {"type": "out", "datatype": "float", "size": []},
+    },
+    "parameters": {"acc_gain": {"datatype": "float", "size": []}},
+}
+
+
+def _build_accumulator(
+    tmp_path: Path, source: str = C_ACCUMULATOR, flags: tuple[str, ...] = ()
+) -> Path:
+    """Compiles a stateful simulation unit without any initialization function.
+
+    Skips the test without a compiler, or if it does not support the given flags.
+
+    Args:
+        tmp_path (Path): Directory for the source, library and data dictionary.
+        source (str): Source code of the simulation unit.
+        flags (tuple[str, ...]): Additional compiler flags.
+
+    Returns:
+        Path: Compiled library with its data dictionary next to it.
+    """
+    compiler = SimulationRunner._get_compiler()
+    if compiler is None:
+        pytest.skip("No C compiler available to build the simulation unit.")
+
+    lib_path = tmp_path / "accumulator.so"
+    src_path = tmp_path / "accumulator.c"
+    src_path.write_text(source)
+    command = [compiler, "-shared", "-fPIC", "-O2", *flags]
+    result = subprocess.run(
+        [*command, "-o", str(lib_path), str(src_path)],
+        check=not flags,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        pytest.skip(f"The compiler does not support {flags}.")
+    lib_path.with_suffix(".dd.json").write_text(json.dumps(ACCUMULATOR_DD))
+    return lib_path
+
+
+@pytest.fixture
+def accumulator(tmp_path: Path) -> Path:
+    """Provides a stateful C simulation unit that can be unloaded.
+
+    Args:
+        tmp_path (Path): Temporary directory of the test.
+
+    Returns:
+        Path: Compiled library with its data dictionary next to it.
+    """
+    return _build_accumulator(tmp_path)
+
+
+def _accumulator_input(value: float = 1.0) -> list[AresSignal]:
+    """Creates a constant input signal with three time steps.
+
+    Args:
+        value (float): Value of every time step.
+
+    Returns:
+        list[AresSignal]: The input of the accumulator.
+    """
+    return [
+        AresSignal(
+            label="acc_in",
+            value=np.full(3, value, dtype=np.float32),
+            timestamps=np.arange(3, dtype=np.float32),
+        )
+    ]
+
+
+@pytest.mark.parametrize("force", ["python", "crunner"])
+def test_each_run_starts_with_fresh_library_state(
+    monkeypatch, tmp_path, accumulator, force
+):
+    """Neither C state nor a written parameter may leak into the next run.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets environment and class attributes.
+        tmp_path (Path): Temporary directory of the test.
+        accumulator (Path): Compiled stateful simulation unit.
+        force (str): Runner selected via ARES_SIM_RUNNER.
+    """
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, accumulator, force=force)
+    gain = AresParameter(label="acc_gain", value=np.array(10.0, dtype=np.float32))
+
+    with_gain = sim_unit.run(data=_accumulator_input(), parameters=[gain])
+    without_gain = sim_unit.run(data=_accumulator_input(), parameters=[])
+
+    np.testing.assert_array_equal(with_gain[0].value, [10.0, 20.0, 30.0])
+    np.testing.assert_array_equal(without_gain[0].value, [1.0, 2.0, 3.0])
+
+
+def test_sim_units_with_the_same_library_do_not_share_state(
+    monkeypatch, tmp_path, accumulator
+):
+    """A library that is still in use is loaded from a copy, removed on close.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets environment and class attributes.
+        tmp_path (Path): Temporary directory of the test.
+        accumulator (Path): Compiled stateful simulation unit.
+    """
+    first = _make_sim_unit(monkeypatch, tmp_path, accumulator)
+    second = _make_sim_unit(monkeypatch, tmp_path, accumulator)
+
+    first_result = first.run(data=_accumulator_input(), parameters=[])
+    second_result = second.run(data=_accumulator_input(), parameters=[])
+
+    np.testing.assert_array_equal(first_result[0].value, [1.0, 2.0, 3.0])
+    np.testing.assert_array_equal(second_result[0].value, [1.0, 2.0, 3.0])
+
+    copies = list((tmp_path / "cache").rglob(accumulator.name))
+    assert len(copies) == 1
+    first.close()
+    second.close()
+    assert not copies[0].exists()
+
+
+def test_close_unloads_library_and_can_be_repeated(monkeypatch, tmp_path, accumulator):
+    """A closed unit releases its library and loads it again when it is run.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets environment and class attributes.
+        tmp_path (Path): Temporary directory of the test.
+        accumulator (Path): Compiled stateful simulation unit.
+    """
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, accumulator)
+    assert SimUnit._is_library_loaded(accumulator)
+
+    sim_unit.close()
+    sim_unit.close()
+    assert not SimUnit._is_library_loaded(accumulator)
+
+    result = sim_unit.run(data=_accumulator_input(), parameters=[])
+    sim_unit.close()
+    np.testing.assert_array_equal(result[0].value, [1.0, 2.0, 3.0])
+
+
+def test_plugin_variants_do_not_share_state(monkeypatch, tmp_path, accumulator):
+    """Every recording processed by one sim_unit element starts from zero.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets environment and class attributes.
+        tmp_path (Path): Temporary directory of the test.
+        accumulator (Path): Compiled stateful simulation unit.
+    """
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setattr(AresDataInterface, "cache", {})
+    monkeypatch.setattr(AresDataInterface, "tmp_hash_lists", [])
+    recordings = [
+        AresDataInterface.create(data=_accumulator_input(value)) for value in (1.0, 2.0)
+    ]
+    element = SimUnitElement.model_construct(
+        type="sim_unit",
+        name="accumulator",
+        file_path=accumulator,
+        data_dictionary=accumulator.with_suffix(".dd.json"),
+        parameter_obj=[],
+        data_obj=[recordings],
+        source_priority=[],
+        stepsize=1000,
+    )
+
+    ares_plugin(element)
+
+    results = [
+        signal.value.tolist()
+        for data_obj in AresDataInterface.cache.values()
+        for signal in data_obj.get(label_filter=["acc_out"]) or []
+    ]
+    assert results == [[1.0, 2.0, 3.0], [2.0, 4.0, 6.0]]
+
+
+@pytest.mark.parametrize(
+    ("source", "flags"),
+    [
+        pytest.param(C_ACCUMULATOR, ("-Wl,-z,nodelete",), id="c-nodelete"),
+        pytest.param(
+            CPP_ACCUMULATOR, ("-x", "c++", "-fno-gnu-unique"), id="cpp-no-unique"
+        ),
+    ],
+)
+def test_reload_resets_state_of_special_builds(monkeypatch, tmp_path, source, flags):
+    """C libraries that stay loaded and C++ without unique symbols are reset.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets the environment.
+        tmp_path (Path): Temporary directory of the test.
+        source (str): Source code of the simulation unit.
+        flags (tuple[str, ...]): Additional compiler flags.
+    """
+    lib_path = _build_accumulator(tmp_path, source=source, flags=flags)
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, lib_path)
+
+    results = [
+        sim_unit.run(data=_accumulator_input(), parameters=[])[0].value.tolist()
+        for _ in range(3)
+    ]
+    sim_unit.close()
+
+    assert results == [[1.0, 2.0, 3.0]] * 3
+
+
+def test_library_that_cannot_be_unloaded_is_reported(monkeypatch, tmp_path, caplog):
+    """Unique C++ symbols survive a reload, so further runs must log a warning.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets the environment.
+        tmp_path (Path): Temporary directory of the test.
+        caplog (pytest.LogCaptureFixture): Captures the warning.
+    """
+    lib_path = _build_accumulator(tmp_path, source=CPP_ACCUMULATOR, flags=("-x", "c++"))
+    sim_unit = _make_sim_unit(monkeypatch, tmp_path, lib_path)
+
+    sim_unit.run(data=_accumulator_input(), parameters=[])
+    assert "could not be unloaded" not in caplog.text
+    sim_unit.close()
+    if not SimUnit._is_library_loaded(lib_path):
+        pytest.skip("The compiler does not create unique symbols.")
+    sim_unit.run(data=_accumulator_input(), parameters=[])
+    sim_unit.close()
+
+    assert "could not be unloaded" in caplog.text
+    assert "-fno-gnu-unique" in caplog.text
+
+
+def test_library_that_cannot_be_unloaded_is_reported_across_elements(
+    monkeypatch, tmp_path, caplog
+):
+    """The warning must survive that the plugin module is executed per element.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets environment and class attributes.
+        tmp_path (Path): Temporary directory of the test.
+        caplog (pytest.LogCaptureFixture): Captures the warning.
+    """
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(AresDataInterface, "cache", {})
+    monkeypatch.setattr(AresDataInterface, "tmp_hash_lists", [])
+    # unique symbols are shared process-wide, so the name must differ from other tests
+    source = CPP_ACCUMULATOR.replace("state", "element_state")
+    lib_path = _build_accumulator(tmp_path, source=source, flags=("-x", "c++"))
+    element = SimUnitElement.model_construct(
+        name="accumulator",
+        file_path=lib_path,
+        data_dictionary=lib_path.with_suffix(".dd.json"),
+        parameter_obj=[],
+        data_obj=[[AresDataInterface.create(data=_accumulator_input())]],
+        source_priority=[],
+        stepsize=1000,
+    )
+
+    AresPluginInterface(plugin_input=element)
+    assert "could not be unloaded" not in caplog.text
+    if not SimUnit._is_library_loaded(lib_path):
+        pytest.skip("The compiler does not create unique symbols.")
+    AresPluginInterface(plugin_input=element)
+
+    assert "could not be unloaded" in caplog.text
+
+
+def test_other_library_that_cannot_be_unloaded_is_reported(
+    monkeypatch, tmp_path, caplog
+):
+    """Unique C++ symbols are also shared between different libraries.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets the environment.
+        tmp_path (Path): Temporary directory of the test.
+        caplog (pytest.LogCaptureFixture): Captures the warning.
+    """
+    # unique symbols are shared process-wide, so the name must differ from other tests
+    source = CPP_ACCUMULATOR.replace("state", "shared_state")
+    lib_paths = []
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        lib_paths.append(
+            _build_accumulator(tmp_path / name, source=source, flags=("-x", "c++"))
+        )
+
+    _make_sim_unit(monkeypatch, tmp_path, lib_paths[0]).close()
+    assert "could not be unloaded" not in caplog.text
+    if not SimUnit._is_library_loaded(lib_paths[0]):
+        pytest.skip("The compiler does not create unique symbols.")
+    _make_sim_unit(monkeypatch, tmp_path, lib_paths[1]).close()
+
+    warning = next(r for r in caplog.records if "could not be unloaded" in r.message)
+    assert str(lib_paths[0]) in warning.message
+
+
+def test_library_in_use_by_another_unit_is_not_reported(
+    monkeypatch, tmp_path, accumulator, caplog
+):
+    """Sharing a library between open units is no reason for a warning.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets the environment.
+        tmp_path (Path): Temporary directory of the test.
+        accumulator (Path): Compiled stateful simulation unit.
+        caplog (pytest.LogCaptureFixture): Captures log messages.
+    """
+    units = [_make_sim_unit(monkeypatch, tmp_path, accumulator) for _ in range(2)]
+
+    for _ in range(2):
+        for unit in units:
+            unit.run(data=_accumulator_input(), parameters=[])
+    for unit in units:
+        unit.close()
+
+    assert "could not be unloaded" not in caplog.text
+
+
+def test_failed_setup_releases_library(monkeypatch, tmp_path, accumulator):
+    """A constructor that fails after loading must not keep the library loaded.
+
+    Args:
+        monkeypatch (pytest.MonkeyPatch): Sets the environment.
+        tmp_path (Path): Temporary directory of the test.
+        accumulator (Path): Compiled stateful simulation unit.
+    """
+    dd = {"signals": {"missing": {"type": "in", "datatype": "float", "size": []}}}
+    accumulator.with_suffix(".dd.json").write_text(json.dumps(dd))
+
+    with pytest.raises(ValueError, match="missing"):
+        _make_sim_unit(monkeypatch, tmp_path, accumulator)
+
+    assert not SimUnit._is_library_loaded(accumulator)
 
 
 @pytest.mark.skipif(
