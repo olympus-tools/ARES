@@ -452,8 +452,10 @@ class AresDataInterface(ABC):
             resample_tolerance (int | None): Maximum allowed absolute deviation in
                 number of timesteps between the overlap-cut source signal and the
                 generated common resample time vector. If the deviation is within
-                tolerance, the signal is kept without resampling. Defaults to None,
-                which forces resampling for all signals.
+                tolerance, the samples are kept unchanged and only cut or padded at
+                the end. This allows to re-simulate recordings with single dropouts
+                1:1, but every dropout moves later samples one time step earlier.
+                Defaults to None, which forces resampling for all signals.
 
         Returns:
             list[AresSignal]: List of AresSignal objects aligned to a common time vector.
