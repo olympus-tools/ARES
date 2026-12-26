@@ -645,6 +645,28 @@ def test_ares_signal_resample_keeps_value_precision(method, dtype):
     assert np.allclose(result.value, dtype(latitude), rtol=1e-14, atol=0.0)
 
 
+# TEST: AresSignal resampling with late start time
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+@pytest.mark.parametrize("start_time", [0.0, 5.0, 20_000.0])
+def test_ares_signal_resample_is_independent_of_start_time(method, start_time):
+    """Test that the start time of a signal does not affect the resampled values.
+
+    Args:
+        method (str): Resample method.
+        start_time (float): Time of the first sample in seconds.
+    """
+    time = np.arange(1001) * 0.01
+    time_resampled = np.arange(1, 1999) * 0.005
+    signal = AresSignal(
+        label="sine", timestamps=start_time + time, value=np.sin(2 * np.pi * time)
+    )
+
+    result = signal.resample(start_time + time_resampled, method=method)
+
+    expected = np.sin(2 * np.pi * time_resampled)
+    assert np.allclose(result.value, expected, rtol=0.0, atol=0.01)
+
+
 # TEST: AresSignal resampling fallback to linear
 @pytest.mark.parametrize(
     "method, timestamps",

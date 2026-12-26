@@ -276,7 +276,7 @@ class AresSignal:
         for j in range(len(timestamps_resampled)):
             t_current = timestamps_resampled[j]
 
-            original_time_samples = t_current * fs
+            original_time_samples = (t_current - timestamps_source[0]) * fs
             original_time_idx = np.int32(np.floor(original_time_samples))
             alpha = original_time_samples - original_time_idx
 
