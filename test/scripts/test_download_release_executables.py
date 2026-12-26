@@ -32,6 +32,7 @@ limitations under the License:
 """
 
 import json
+import os
 import runpy
 from pathlib import Path
 
@@ -227,4 +228,5 @@ def test_release_download_stores_both_platforms_and_keeps_linux_executable(
     ]
     assert files[0].read_bytes() == b"ares-windows-executable-py3.14"
     assert files[1].read_bytes() == b"ares-linux-executable-py3.14"
-    assert files[1].stat().st_mode & 0o111
+    if os.name != "nt":  # Windows has no executable permission
+        assert files[1].stat().st_mode & 0o111

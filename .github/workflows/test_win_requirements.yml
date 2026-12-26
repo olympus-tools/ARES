@@ -1,4 +1,4 @@
-name: Test Examples Pipeline
+name: Test Windows Requirements Pipeline
 
 on:
   push:
@@ -9,8 +9,8 @@ on:
       - master
 
 jobs:
-  test-examples:
-    runs-on: ubuntu-24.04
+  test-win-requirements:
+    runs-on: windows-latest
 
     steps:
       - name: Checkout repository
@@ -24,9 +24,10 @@ jobs:
         with:
           python-version: '3.14'
 
-      - name: Run example tests
+      - name: Run requirements tests
+        shell: bash
         run: |
-          make test-examples
+          make test-requirements
 
       - name: Cleanup ARES Environment
         uses: ./.github/workflow-actions/cleanup-ares
