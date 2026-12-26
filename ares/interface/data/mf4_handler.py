@@ -180,6 +180,7 @@ class MF4Handler(MDF, AresDataInterface):
                 Supported values depend on AresSignal, e.g. "linear", "cubic", "windowedsinc".
                 Defaults to None (treated as "linear").
             vstack_pattern (list[VStackPatternElement] | None): Pattern (regex) used to stack AresSignal's.
+                With ``stepsize``, the signals are resampled before they are stacked.
             source_priority (list[str] | None): Source names ordered from highest to lowest
                 priority. If given, only one signal per label is kept before resampling.
                 Defaults to None (all occurrences are kept).
@@ -208,6 +209,25 @@ class MF4Handler(MDF, AresDataInterface):
         if not tmp_data:
             return None
 
+        origin_sources = (
+            self._get_origin_sources() if source_priority is not None else None
+        )
+
+        if stepsize:
+            if source_priority is not None:
+                tmp_data = self._select_by_source_priority(
+                    sim_data=tmp_data,
+                    source_priority=source_priority,
+                    exceptions=origin_sources,
+                )
+            logger.debug(f"Resampling all signals to: {stepsize} ms.")
+            tmp_data = self._resample(
+                data=tmp_data,
+                stepsize=stepsize,
+                resample_method=resample_method,
+                resample_tolerance=resample_tolerance,
+            )
+
         if vstack_pattern:
             logger.debug(
                 f"Vertical stacking will be applied considering regex: {vstack_pattern}."
@@ -218,19 +238,10 @@ class MF4Handler(MDF, AresDataInterface):
             tmp_data = self._select_by_source_priority(
                 sim_data=tmp_data,
                 source_priority=source_priority,
-                exceptions=self._get_origin_sources(),
+                exceptions=origin_sources,
             )
 
-        if stepsize:
-            logger.debug(f"Resampling all signals to: {stepsize} ms.")
-            return self._resample(
-                data=tmp_data,
-                stepsize=stepsize,
-                resample_method=resample_method,
-                resample_tolerance=resample_tolerance,
-            )
-        else:
-            return tmp_data
+        return tmp_data
 
     @override
     @typechecked

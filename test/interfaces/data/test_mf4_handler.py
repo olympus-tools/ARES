@@ -31,6 +31,7 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import logging
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -42,6 +43,7 @@ from asammdf.blocks.utils import MdfException
 
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.data.mf4_handler import MF4Handler
+from ares.pydantic_models.workflow_model import VStackPatternElement
 
 
 def test_ares_mf4handler_file_init_read():
@@ -341,7 +343,6 @@ def test_ares_mf4handler_duplicate_labels_survive_save_and_load(tmp_path: Path):
 
 def test_ares_mf4handler_vstack_separates_sources_and_timebases():
     """Tests that vstack does not combine arrays across sources or timebases."""
-    from ares.pydantic_models.workflow_model import VStackPatternElement
 
     timestamps = np.array([0.0, 1.0], dtype=np.float32)
     other_timestamps = np.array([0.0, 1.0, 2.0], dtype=np.float32)
@@ -544,7 +545,6 @@ def test_ares_mf4handler_get_with_vstack_pattern():
     """
     Test if mf4handler.get() correctly applies vstack_pattern to stack 1D signals to 2D.
     """
-    from ares.pydantic_models.workflow_model import VStackPatternElement
 
     timestamps = np.array([0.0, 1.0, 2.0, 3.0], dtype=np.float32)
     signals = [
@@ -751,3 +751,82 @@ def test_ares_mf4handler_gap_survives_save_and_load(tmp_path: Path):
 
     assert np.array_equal(second_read[0].timestamps, signal.timestamps)
     assert np.array_equal(second_read[0].value, signal.value)
+
+
+# TEST: stacking of resampled signals
+def _make_raster_signal(label: str, offset: float, stepsize: float) -> AresSignal:
+    """Create a 1 s signal whose value is its time plus an offset.
+
+    Args:
+        label (str): Signal name.
+        offset (float): Offset of the values, identifies the signal.
+        stepsize (float): Raster of the signal in seconds.
+
+    Returns:
+        AresSignal: Signal of source "ecu".
+    """
+    timestamps = np.arange(round(1 / stepsize) + 1) * stepsize
+    return AresSignal(
+        label=label, timestamps=timestamps, value=timestamps + offset, source="ecu"
+    )
+
+
+@pytest.mark.parametrize("source_priority", [None, ["ecu"]])
+@pytest.mark.parametrize("pattern", [r"(x)_\d", r"(x)_(\d)"])
+def test_ares_mf4handler_get_stacks_resampled_signals(pattern, source_priority, caplog):
+    """Different timestamps do not split a stack if the signals are resampled.
+
+    Args:
+        pattern (str): Stack pattern without and with a stacking axis.
+        source_priority (list[str] | None): Source names by priority.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    jitter = _make_raster_signal("x_1", offset=2.0, stepsize=0.01)
+    jitter.timestamps[1:-1] += 1e-4
+    jitter.value = jitter.timestamps + 2.0
+    signals = [
+        _make_raster_signal("x_0", offset=1.0, stepsize=0.01),
+        jitter,
+        _make_raster_signal("x_2", offset=3.0, stepsize=0.02),
+    ]
+    handler = MF4Handler(file_path=None, data=signals)
+
+    with caplog.at_level(logging.WARNING):
+        result = handler.get(
+            stepsize=10,
+            vstack_pattern=[VStackPatternElement(pattern=pattern)],
+            source_priority=source_priority,
+        )
+
+    stacks = [signal for signal in result if signal.label == "x"]
+    assert len(stacks) == 1
+    expected = stacks[0].timestamps[:, np.newaxis] + np.array([1.0, 2.0, 3.0])
+    assert np.allclose(np.sort(stacks[0].value, axis=1), expected, atol=1e-6)
+    assert "is split into" not in caplog.text
+
+
+@pytest.mark.parametrize("pattern", [r"(x)_\d", r"(x)_(\d)"])
+def test_ares_mf4handler_get_keeps_stacks_of_rasters_apart(pattern, caplog):
+    """Signals recorded in two rasters result in one complete stack per raster.
+
+    Args:
+        pattern (str): Stack pattern without and with a stacking axis.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signals = [
+        _make_raster_signal(label, offset=offset, stepsize=stepsize)
+        for stepsize, offset in [(0.01, 1.0), (0.02, 5.0)]
+        for label in ("x_0", "x_1")
+    ]
+    handler = MF4Handler(file_path=None, data=signals)
+
+    with caplog.at_level(logging.WARNING):
+        result = handler.get(
+            stepsize=10, vstack_pattern=[VStackPatternElement(pattern=pattern)]
+        )
+
+    stacks = [signal for signal in result if signal.label == "x"]
+    assert [stack.shape for stack in stacks] == [(101, 2), (101, 2)]
+    assert np.allclose(stacks[0].value[0], 1.0)
+    assert np.allclose(stacks[1].value[0], 5.0)
+    assert caplog.text == ""
