@@ -83,6 +83,54 @@ class TestJSONParamHandlerInit:
             }
         }
 
+    @pytest.mark.parametrize(
+        "entry, location",
+        [
+            ({"vaule": 1.5}, "bad.value"),
+            ({}, "bad.value"),
+            ({"value": None}, "bad.value"),
+            ({"value": 1.5, "unti": "Nm"}, "bad.unti"),
+            (1.5, "bad"),
+        ],
+        ids=["typo", "empty", "null", "unknown_field", "no_object"],
+    )
+    def test_init_invalid_parameter_raises(self, tmp_path, entry, location):
+        """An invalid parameter is rejected, naming the parameter and the file.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+            entry (Any): Invalid parameter entry.
+            location (str): Expected parameter and field in the error message.
+        """
+        parameter_file = _write_json(tmp_path, {"good": {"value": 0}, "bad": entry})
+        with pytest.raises(ValueError, match="Invalid parameters") as exc_info:
+            JSONParamHandler(file_path=parameter_file)
+        assert f"\n{location}\n" in str(exc_info.value)
+        assert "\ngood" not in str(exc_info.value)
+        assert str(parameter_file) in str(exc_info.value)
+        assert not AresParamInterface.cache
+
+    def test_init_no_object_raises(self, tmp_path):
+        """A file without parameters by name is rejected.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+        """
+        with pytest.raises(ValueError, match="Input should be a valid dictionary"):
+            JSONParamHandler(file_path=_write_json(tmp_path, [{"value": 1.5}]))
+
+    def test_init_reads_saved_file(self, tmp_path):
+        """A file written by ARES is valid and can be read again.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+        """
+        parameter = AresParameter(label="p1", value=np.array([1.0, 2.0]), unit="m/s")
+        handler = JSONParamHandler(parameters=[parameter])
+        handler._save(tmp_path / "out.json")
+        result = JSONParamHandler(file_path=tmp_path / "out.json")
+        assert result.parameter == handler.parameter
+
 
 class TestJSONParamHandlerGet:
     """Tests for the JSONParamHandler get function."""

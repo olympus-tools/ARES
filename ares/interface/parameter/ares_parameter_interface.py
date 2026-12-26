@@ -34,9 +34,10 @@ limitations under the License:
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from ares.interface.parameter.ares_parameter import AresParameter
+from ares.pydantic_models.parameter_model import ParameterModel
 from ares.pydantic_models.workflow_model import ParameterElement
 from ares.utils.decorators import error_msg
 from ares.utils.eval_output_path import eval_output_path
@@ -305,6 +306,29 @@ class AresParamInterface(ABC):
 
         handler_class = cls._handlers[ext]
         return handler_class(file_path=file_path, **kwargs)
+
+    @staticmethod
+    @error_msg(
+        exception_msg="Invalid parameters in file.",
+        exception_type=ValueError,
+        log=logger,
+        include_args=["file_path"],
+    )
+    @typechecked
+    def _validate_parameters(
+        parameters: Any, file_path: Path
+    ) -> dict[str, dict[str, Any]]:
+        """Validate the content of a parameter file against the ARES parameter model.
+
+        Args:
+            parameters (Any): Content of the parameter file, expected as parameters by name.
+            file_path (Path): Path to the parameter file, logged if the validation fails.
+
+        Returns:
+            dict[str, dict[str, Any]]: Validated parameters by name, containing only the
+                fields that are set in the file.
+        """
+        return ParameterModel.model_validate(parameters).model_dump(exclude_unset=True)
 
     @staticmethod
     @typechecked

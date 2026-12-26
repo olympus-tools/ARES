@@ -83,6 +83,10 @@ class DCMHandler(DCMI, AresParamInterface):
             transpose=transpose,
         )
         DCMI.__init__(self, file_path=file_path)
+        if file_path is not None:
+            self.parameter = AresParamInterface._validate_parameters(
+                parameters=self.parameter, file_path=file_path
+            )
 
     @override
     @safely_run(
@@ -170,7 +174,7 @@ class DCMHandler(DCMI, AresParamInterface):
             result = [
                 AresParameter(
                     label=parameter_name,
-                    value=parameter_value.get("value", 0.0),
+                    value=parameter_value["value"],
                     name_breakpoints_1=parameter_value.get("name_breakpoints_1", None),
                     name_breakpoints_2=parameter_value.get("name_breakpoints_2", None),
                     source="ARES_DEFAULT_SOURCE",
@@ -182,7 +186,7 @@ class DCMHandler(DCMI, AresParamInterface):
         else:
             result = []
             for parameter_name, parameter_value in parameter_tmp.items():
-                value = np.array(parameter_value.get("value", 0.0))
+                value = np.array(parameter_value["value"])
                 name_breakpoints_1 = parameter_value.get("name_breakpoints_1", None)
                 name_breakpoints_2 = parameter_value.get("name_breakpoints_2", None)
                 if value.ndim == 2:

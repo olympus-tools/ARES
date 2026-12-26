@@ -94,7 +94,9 @@ class JSONParamHandler(AresParamInterface):
 
         if file_path:
             with open(file_path, "r", encoding="utf-8") as f:
-                self.parameter = json.load(f)
+                self.parameter = AresParamInterface._validate_parameters(
+                    parameters=json.load(f), file_path=file_path
+                )
         elif parameters:
             self.add(parameters)
 
@@ -180,7 +182,7 @@ class JSONParamHandler(AresParamInterface):
             result = [
                 AresParameter(
                     label=parameter_name,
-                    value=parameter_value.get("value", 0.0),
+                    value=parameter_value["value"],
                     name_breakpoints_1=parameter_value.get("name_breakpoints_1", None),
                     name_breakpoints_2=parameter_value.get("name_breakpoints_2", None),
                     source="ARES_DEFAULT_SOURCE",
@@ -192,7 +194,7 @@ class JSONParamHandler(AresParamInterface):
         else:
             result = []
             for parameter_name, parameter_value in parameter_tmp.items():
-                value = np.array(parameter_value.get("value", 0.0))
+                value = np.array(parameter_value["value"])
                 name_breakpoints_1 = parameter_value.get("name_breakpoints_1", None)
                 name_breakpoints_2 = parameter_value.get("name_breakpoints_2", None)
                 if value.ndim == 2:

@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from dcmi.core.dcmi import DCMI
 
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
@@ -60,6 +61,36 @@ def _save_and_read(
     handler.add(parameters=parameters)
     handler._save(output_path=output_path, meta_data={})
     return DCMHandler(file_path=output_path).parameter
+
+
+class TestDCMHandlerInit:
+    """Tests for loading and validating dcm files."""
+
+    @pytest.mark.parametrize(
+        "file_name", ["parameterset_example_1.dcm", "parameterset_example_2.dcm"]
+    )
+    def test_init_keeps_dcmi_content(self, file_name):
+        """The validation accepts all fields of DCMI and does not change them.
+
+        Args:
+            file_name (str): Name of the example file.
+        """
+        file_path = EXAMPLES / file_name
+        expected = DCMI(file_path=file_path).parameter
+        assert expected
+        assert DCMHandler(file_path=file_path).parameter == expected
+
+    def test_init_missing_value_raises(self, tmp_path):
+        """A parameter without value is rejected, naming the parameter and the file.
+
+        Args:
+            tmp_path (Path): Temporary directory for the parameter file.
+        """
+        file_path = tmp_path / "params.dcm"
+        file_path.write_text('FESTWERT gain\n  EINHEIT_W "Nm"\nEND\n')
+        with pytest.raises(ValueError, match="gain") as exc_info:
+            DCMHandler(file_path=file_path)
+        assert str(file_path) in str(exc_info.value)
 
 
 class TestDCMHandlerSave:
