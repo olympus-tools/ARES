@@ -86,6 +86,8 @@ def test_release_archive_contains_both_platform_executables_and_permissions(
             linux_mode = archive.getinfo("linux/ares").external_attr >> 16
             assert linux_mode & 0o111
         checksums = archive.read("SHA256SUMS.txt").decode()
+        assert "\\" not in checksums
+        assert "\r" not in checksums
         assert (
             f"{hashlib.sha256(b'linux executable').hexdigest()}  linux/ares"
             in checksums
@@ -109,7 +111,7 @@ def test_release_archive_requires_both_platform_executables(tmp_path):
     windows_executable.parent.mkdir()
     windows_executable.write_bytes(b"windows executable")
 
-    with pytest.raises(FileNotFoundError, match="linux/ares"):
+    with pytest.raises(FileNotFoundError, match=r"linux[/\\]ares"):
         get_release_files(dist_dir, docs_dir)
 
 

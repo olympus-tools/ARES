@@ -58,7 +58,7 @@ def get_release_files(
                 f"Release executable not found: {executable}. "
                 "Download the tagged workflow artifacts first."
             )
-        release_files.append((executable, str(Path(platform) / executable_name)))
+        release_files.append((executable, f"{platform}/{executable_name}"))
     for license_file in (
         license_dir / "LICENSE",
         dist_dir / "THIRD_PARTY_LICENSES.txt",
@@ -69,7 +69,7 @@ def get_release_files(
             )
         release_files.append((license_file, license_file.name))
     release_files.extend(
-        (path, str(Path("docs") / path.relative_to(docs_dir)))
+        (path, f"docs/{path.relative_to(docs_dir).as_posix()}")
         for path in sorted(path for path in docs_dir.rglob("*") if path.is_file())
     )
     return release_files
@@ -83,7 +83,7 @@ def create_release_archive(
     checksum_file = dist_dir / "SHA256SUMS.txt"
     archive_file = dist_dir / f"ares-{version}-release.zip"
 
-    with checksum_file.open("w", encoding="utf-8") as checksum_stream:
+    with checksum_file.open("w", encoding="utf-8", newline="\n") as checksum_stream:
         for artifact, archive_name in release_files:
             digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
             checksum_stream.write(f"{digest}  {archive_name}\n")
