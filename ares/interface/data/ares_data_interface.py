@@ -452,8 +452,11 @@ class AresDataInterface(ABC):
             resample_tolerance (int | None): Maximum allowed absolute deviation in
                 number of timesteps between the overlap-cut source signal and the
                 generated common resample time vector. If the deviation is within
-                tolerance, the signal is kept without resampling. Defaults to None,
-                which forces resampling for all signals.
+                tolerance, the samples are kept unchanged and only cut or padded at
+                the end. This allows to re-simulate recordings with single dropouts
+                1:1, but every dropout moves later samples one time step earlier.
+                Signals without a sample in the overlap are always resampled.
+                Defaults to None, which forces resampling for all signals.
 
         Returns:
             list[AresSignal]: List of AresSignal objects aligned to a common time vector.
@@ -465,8 +468,8 @@ class AresDataInterface(ABC):
             logger.error("Resampling requires a valid stepsize.")
             raise ValueError
 
-        latest_start_time = np.float32(0.0)
-        earliest_end_time = np.float32(np.inf)
+        latest_start_time = np.float64(0.0)
+        earliest_end_time = np.float64(np.inf)
 
         # Determine the common overlap across all signals.
         for signal in data:
@@ -482,8 +485,9 @@ class AresDataInterface(ABC):
             latest_start_time,
             earliest_end_time,
             num_samples,
-            dtype=np.float32,
+            dtype=np.float64,
         )
+        cut_margin = 0.01 * stepsize / 1000.0
 
         processed_data: list[AresSignal] = []
 
@@ -493,15 +497,19 @@ class AresDataInterface(ABC):
 
         for signal in data:
             signal_cut = signal.cut(
-                start=timestamps_resample[0],
-                end=timestamps_resample[-1],
+                start=timestamps_resample[0] - cut_margin,
+                end=timestamps_resample[-1] + cut_margin,
                 mode="time",
             )
 
             sample_deviation = abs(signal_cut.shape[0] - len(timestamps_resample))
 
-            if resample_tolerance is None or sample_deviation > resample_tolerance:
-                signal_processed = signal_cut.resample(
+            if (
+                resample_tolerance is None
+                or signal_cut.shape[0] == 0
+                or sample_deviation > resample_tolerance
+            ):
+                signal_processed = signal.resample(
                     timestamps_resampled=timestamps_resample,
                     method=resample_method,
                 )
@@ -512,7 +520,7 @@ class AresDataInterface(ABC):
                     )
                     continue
 
-                if logger.isEnabledFor(logging.DEBUG):
+                if logger.isEnabledFor(logging.DEBUG) and signal_cut.shape[0] > 0:
                     AresSignal._validate_resample_accuracy(
                         signal_original=signal_cut,
                         signal_resampled=signal_processed,
@@ -537,9 +545,7 @@ class AresDataInterface(ABC):
                         signal_processed = signal_cut.padding(
                             samples_to_add=len(timestamps_resample)
                             - signal_cut.shape[0],
-                            pad_value=signal_cut.value[-1]
-                            if signal_cut.shape[0] > 0
-                            else 0,
+                            pad_value=signal_cut.value[-1],
                         )
                 else:
                     signal_processed = signal_cut
@@ -560,7 +566,9 @@ class AresDataInterface(ABC):
         regex groups identify stacking axes. Signals are stacked into an array
         with time as the first dimension, followed by the configured axes.
         Only signals with the same source and identical timestamps are stacked
-        together.
+        together. If a label occurs several times with the same source and
+        timestamps, each occurrence belongs to a separate stack. A warning is logged
+        if a stack is split into stacks with different signals.
 
         The VStackPatternElement consists of the following fields:
             - signal_name: regex pattern used to determine signals for stacking (default: group1)
@@ -597,6 +605,7 @@ class AresDataInterface(ABC):
 
             # iterate over groups, collect matching signals,pattern to stack in dict
             signal_stack_dict = defaultdict(lambda: {"signals": [], "patterns": []})
+            label_count = defaultdict(int)
             for signal_match, pattern_match in pair_matches:
                 if isinstance(vstack_element.signal_name, str):
                     group_key = vstack_element.signal_name
@@ -605,14 +614,33 @@ class AresDataInterface(ABC):
                 else:
                     group_key = pattern_match.group(1)
 
-                # signals are only stacked with signals of the same source and timebase
+                timebase = signal_match.timestamps.tobytes()
+                label_key = (
+                    group_key,
+                    signal_match.label,
+                    signal_match.source,
+                    timebase,
+                )
                 stack_key = (
                     group_key,
                     signal_match.source,
-                    signal_match.timestamps.tobytes(),
+                    timebase,
+                    label_count[label_key],
                 )
+                label_count[label_key] += 1
                 signal_stack_dict[stack_key]["signals"].append(signal_match)
                 signal_stack_dict[stack_key]["patterns"].append(pattern_match)
+
+            stack_labels = defaultdict(list)
+            for (signal_name, source, *_), data_stack in signal_stack_dict.items():
+                stack_labels[(signal_name, source)].append(
+                    sorted(signal.label for signal in data_stack["signals"])
+                )
+            for (signal_name, source), labels in stack_labels.items():
+                if any(stack != labels[0] for stack in labels):
+                    logger.warning(
+                        f"Vertical stacking of '{signal_name}' (source '{source}') is split into {len(labels)} stacks, since the signals have different timestamps or repeated labels: {labels}."
+                    )
 
             # iterate over collected groups and stack them to combined signal
             for stack_key, data_stack in signal_stack_dict.items():

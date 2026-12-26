@@ -44,6 +44,8 @@ from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
 logger = create_logger(name=__name__)
 
+RESAMPLE_RADIUS = 10
+
 
 @dataclass
 @typechecked
@@ -56,7 +58,7 @@ class AresSignal:
 
     Attributes:
         label (str): Name or identifier of the signal (required).
-        timestamps (npt.NDArray[np.float32]): Time values as numpy array with floating point dtype (required).
+        timestamps (npt.NDArray[np.float64]): Time values as numpy array with floating point dtype (required).
         value (npt.NDArray): Signal data values as numpy array - can be any dtype (required).
         description (str | None): Optional textual description of the signal.
         source (str | None): Optional source or origin of the signal data.
@@ -65,41 +67,22 @@ class AresSignal:
 
     label: str
     value: npt.NDArray
-    timestamps: npt.NDArray[np.float32]
+    timestamps: npt.NDArray[np.float64]
     description: str | None = None
     source: str | None = None
     unit: str | None = None
 
     def __post_init__(self):
-        """Validate, cast, and regularize timestamps after initialization.
+        """Validate and cast timestamps after initialization.
 
-        Casts ``timestamps`` to ``np.float32`` if needed, then makes the
-        timestamps equidistant using ``np.linspace()`` while preserving length,
-        minimum, and maximum values. Finally validates that ``timestamps`` has
-        a floating-point dtype, is one-dimensional, and that its length matches
-        the first dimension of ``value``.
+        Copies ``timestamps`` and casts them to ``np.float64``. Gaps and uneven
+        spacing of a recording are preserved. Finally validates that
+        ``timestamps`` is one-dimensional and that its length matches the first
+        dimension of ``value``.
         """
 
-        self.timestamps = np.asarray(self.timestamps)
+        self.timestamps = np.array(self.timestamps, dtype=np.float64)
 
-        if self.timestamps.shape[0] > 1:
-            self.timestamps = np.linspace(
-                self.timestamps[0],
-                self.timestamps[-1],
-                len(self.timestamps),
-                dtype=np.float32,
-            )
-        else:
-            self.timestamps = self._cast(
-                self.timestamps, np.float32, input_type="timestamps"
-            )
-
-        if not np.issubdtype(self.timestamps.dtype, np.floating):
-            logger.error(
-                f"Signal '{self.label}' has timestamps with dtype {self.timestamps.dtype}, "
-                f"expected a floating-point dtype."
-            )
-            raise TypeError
         if self.timestamps.ndim != 1 or (
             self.value.ndim >= 0 and self.timestamps.shape[0] != self.value.shape[0]
         ):
@@ -171,14 +154,14 @@ class AresSignal:
         return self.value.ndim
 
     @property
-    def fs(self) -> np.float32:
+    def fs(self) -> np.float64:
         """Returns the average sampling rate over the full timestamp range.
 
         Returns:
-            np.float32: The average sampling rate of the signal over the full timestamp range.
+            np.float64: The average sampling rate of the signal over the full timestamp range.
         """
 
-        return np.float32(
+        return np.float64(
             (self.shape[0] - 1) / (self.timestamps[-1] - self.timestamps[0])
         )
 
@@ -186,8 +169,8 @@ class AresSignal:
     @njit
     def _resample_nearest(
         values_1d: npt.NDArray[np.integer | np.bool],
-        timestamps_source: npt.NDArray[np.float32],
-        timestamps_resampled: npt.NDArray[np.float32],
+        timestamps_source: npt.NDArray[np.float64],
+        timestamps_resampled: npt.NDArray[np.float64],
     ) -> npt.NDArray[np.integer | np.bool]:
         """Resample a one-dimensional signal vector using nearest-neighbour
         interpolation.
@@ -195,8 +178,8 @@ class AresSignal:
         Args:
             values_1d (npt.NDArray[np.integer | np.bool]): One-dimensional source
                 values.
-            timestamps_source (npt.NDArray[np.float32]): Source timestamps.
-            timestamps_resampled (npt.NDArray[np.float32]): Target timestamps.
+            timestamps_source (npt.NDArray[np.float64]): Source timestamps.
+            timestamps_resampled (npt.NDArray[np.float64]): Target timestamps.
 
         Returns:
             npt.NDArray[np.integer | np.bool]: Resampled values with the original signal
@@ -216,22 +199,22 @@ class AresSignal:
     @staticmethod
     @njit
     def _resample_linear(
-        values_1d: npt.NDArray[np.float32],
-        timestamps_source: npt.NDArray[np.float32],
-        timestamps_resampled: npt.NDArray[np.float32],
-    ) -> npt.NDArray[np.float32]:
+        values_1d: npt.NDArray[np.floating],
+        timestamps_source: npt.NDArray[np.float64],
+        timestamps_resampled: npt.NDArray[np.float64],
+    ) -> npt.NDArray[np.floating]:
         """Resample a one-dimensional signal vector using linear interpolation.
 
         Args:
-            values_1d (npt.NDArray[np.float32]): One-dimensional source values.
-            timestamps_source (npt.NDArray[np.float32]): Source timestamps.
-            timestamps_resampled (npt.NDArray[np.float32]): Target timestamps.
+            values_1d (npt.NDArray[np.floating]): One-dimensional source values.
+            timestamps_source (npt.NDArray[np.float64]): Source timestamps.
+            timestamps_resampled (npt.NDArray[np.float64]): Target timestamps.
 
         Returns:
-            npt.NDArray[np.float32]: Resampled values with the original signal dtype.
+            npt.NDArray[np.floating]: Resampled values with the original signal dtype.
         """
         signal_resampled = np.interp(
-            timestamps_resampled, timestamps_source, values_1d.astype(np.float32)
+            timestamps_resampled, timestamps_source, values_1d.astype(np.float64)
         )
 
         return signal_resampled.astype(values_1d.dtype)
@@ -240,31 +223,31 @@ class AresSignal:
     @staticmethod
     def _resample_cubic(
         values_1d: npt.NDArray,
-        timestamps_source: npt.NDArray[np.float32],
-        timestamps_resampled: npt.NDArray[np.float32],
+        timestamps_source: npt.NDArray[np.float64],
+        timestamps_resampled: npt.NDArray[np.float64],
     ) -> npt.NDArray:
         """Resample a one-dimensional signal vector using cubic spline interpolation.
 
         Args:
             values_1d (npt.NDArray): One-dimensional source values.
-            timestamps_source (npt.NDArray[np.float32]): Source timestamps.
-            timestamps_resampled (npt.NDArray[np.float32]): Target timestamps.
+            timestamps_source (npt.NDArray[np.float64]): Source timestamps.
+            timestamps_resampled (npt.NDArray[np.float64]): Target timestamps.
 
         Returns:
             npt.NDArray: Resampled values with the original signal dtype.
         """
-        cs = CubicSpline(timestamps_source, values_1d.astype(np.float32))
+        cs = CubicSpline(timestamps_source, values_1d.astype(np.float64))
         return cs(timestamps_resampled).astype(values_1d.dtype)
 
     @staticmethod
     @njit
     def _resample_windowedsinc(
-        values_1d: npt.NDArray[np.float32],
-        timestamps_source: npt.NDArray[np.float32],
-        timestamps_resampled: npt.NDArray[np.float32],
-        fs: np.float32,
-        radius: int = 10,
-    ) -> npt.NDArray[np.float32]:
+        values_1d: npt.NDArray[np.floating],
+        timestamps_source: npt.NDArray[np.float64],
+        timestamps_resampled: npt.NDArray[np.float64],
+        fs: np.float64,
+        radius: int = RESAMPLE_RADIUS,
+    ) -> npt.NDArray[np.floating]:
         """Resample using windowed-sinc interpolation (sinc * Hamming window).
 
         Uses bandlimited interpolation with a truncated sinc kernel windowed by
@@ -274,38 +257,38 @@ class AresSignal:
                    https://www.analog.com/media/en/technical-documentation/dsp-book/dsp_book_Ch16.pdf
 
         Args:
-            values_1d (npt.NDArray[np.float32]): One-dimensional source values.
-            timestamps_source (npt.NDArray[np.float32]): Source timestamps.
-            timestamps_resampled (npt.NDArray[np.float32]): Target timestamps.
-            fs (np.float32): Sample rate of the source signal.
+            values_1d (npt.NDArray[np.floating]): One-dimensional source values.
+            timestamps_source (npt.NDArray[np.float64]): Source timestamps.
+            timestamps_resampled (npt.NDArray[np.float64]): Target timestamps.
+            fs (np.float64): Sample rate of the source signal.
             radius (int): Radius of the window used for sinc resampling. Defaults to
-                10.
+                ``RESAMPLE_RADIUS``.
 
         Returns:
-            npt.NDArray[np.float32]: Resampled values.
+            npt.NDArray[np.floating]: Resampled values with the original signal dtype.
         """
-        signal_resampled = np.empty(len(timestamps_resampled), dtype=np.float32)
+        signal_resampled = np.empty(len(timestamps_resampled), dtype=np.float64)
 
         for j in range(len(timestamps_resampled)):
             t_current = timestamps_resampled[j]
 
-            original_time_samples = t_current * fs
+            original_time_samples = (t_current - timestamps_source[0]) * fs
             original_time_idx = np.int32(np.floor(original_time_samples))
-            alpha = np.float32(original_time_samples - original_time_idx)
+            alpha = original_time_samples - original_time_idx
 
-            signal_resampled_val = np.float32(0.0)
-            total_weight = np.float32(0.0)
+            signal_resampled_val = 0.0
+            total_weight = 0.0
 
             for k in range(-radius + 1, radius + 1):
                 window_idx = original_time_idx + k
 
                 if 0 <= window_idx < len(values_1d):
-                    sample_distance = np.float32(k) - alpha
+                    sample_distance = k - alpha
 
                     sinc_val = np.sinc(sample_distance)
 
                     # Hamming Window
-                    window_val = np.float32(0.54) + np.float32(0.46) * np.cos(
+                    window_val = 0.54 + 0.46 * np.cos(
                         np.pi * (sample_distance / radius)
                     )
 
@@ -317,9 +300,60 @@ class AresSignal:
                 if total_weight > 0.0:
                     signal_resampled[j] = signal_resampled_val / total_weight
                 else:
-                    signal_resampled[j] = np.float32(0.0)
+                    signal_resampled[j] = 0.0
 
-        return signal_resampled
+        return signal_resampled.astype(values_1d.dtype)
+
+    @typechecked
+    def _has_even_timestamps(self) -> bool:
+        """Check if the timestamps are evenly spaced, tolerating normal jitter.
+
+        Both the single intervals and the position on the ideal grid may deviate
+        by up to half a time step. The intervals reveal dropouts, the grid reveals
+        deviations that add up over several samples. At least two timestamps are
+        required.
+
+        Returns:
+            bool: True if the timestamps are evenly spaced.
+        """
+        intervals = np.diff(self.timestamps)
+        time_step = np.median(intervals)
+        if time_step <= 0:
+            return False
+
+        grid = np.linspace(
+            self.timestamps[0], self.timestamps[-1], len(self.timestamps)
+        )
+        max_deviation = 0.5 * time_step
+        return bool(
+            np.all(np.abs(intervals - time_step) <= max_deviation)
+            and np.all(np.abs(self.timestamps - grid) <= max_deviation)
+        )
+
+    @typechecked
+    def _get_applicable_resample_method(self, method: str) -> str:
+        """Fall back to linear if the signal does not suit the resample method.
+
+        Args:
+            method (str): Requested resample method.
+
+        Returns:
+            str: The requested method, or ``"linear"`` if it is not applicable.
+        """
+        if method in ("windowedsinc", "cubic") and len(self.timestamps) < 2:
+            reason = "it has less than two samples"
+        elif method == "windowedsinc" and not self._has_even_timestamps():
+            reason = "its timestamps are not evenly spaced"
+        elif method == "cubic" and np.any(np.diff(self.timestamps) <= 0):
+            reason = "its timestamps are not strictly increasing"
+        else:
+            return method
+
+        logger.warning(
+            f"Signal '{self.label}' is resampled with method 'linear' instead of "
+            f"'{method}', since {reason}."
+        )
+        return "linear"
 
     @safely_run(
         default_return=None,
@@ -330,14 +364,15 @@ class AresSignal:
     @typechecked
     def resample(
         self,
-        timestamps_resampled: npt.NDArray[np.float32],
+        timestamps_resampled: npt.NDArray[np.float64],
         method: str | None = "linear",
     ) -> "AresSignal | None":
         """Create a resampled copy of the signal with selectable interpolation method.
 
         Supports linear, cubic spline, and windowed-sinc interpolation.
         Interpolation is performed independently for each array element.
-        The original signal instance is not modified.
+        The original signal instance is not modified. Only samples within or close to
+        the range of ``timestamps_resampled`` affect the result.
 
         ``timestamps_resampled`` is expected to be an absolute time vector fully contained
         within ``[self.timestamps[0], self.timestamps[-1]]``. No normalization is applied,
@@ -345,11 +380,14 @@ class AresSignal:
         time reference.
 
         Args:
-            timestamps_resampled (npt.NDArray[np.float32]): New absolute timestamp values
+            timestamps_resampled (npt.NDArray[np.float64]): New absolute timestamp values
                 within the signal's time range, with floating point dtype.
             method (str | None): Resampling method. Supported values are
                 ``"linear"`` (default), ``"windowedsinc"``, and ``"cubic"``.
-                ``None`` uses ``"linear"``.
+                ``None`` uses ``"linear"``. ``"linear"`` is also used, with a
+                warning, if ``"windowedsinc"`` is requested for unevenly spaced
+                or ``"cubic"`` for not strictly increasing timestamps, or if the
+                signal has less than two samples.
 
         Returns:
             AresSignal | None: The resampled signal, or ``None`` if resampling cannot
@@ -370,38 +408,52 @@ class AresSignal:
             )
             return None
 
+        # Remove distant samples, so that e.g. NaN values or gaps far outside the target
+        # range do not affect the result. The margin is needed to interpolate at the edges.
+        signal = self
+        if len(timestamps_resampled) > 0:
+            signal = self.cut(
+                start=timestamps_resampled[0],
+                end=timestamps_resampled[-1],
+                margin=RESAMPLE_RADIUS,
+            )
+
+        # Boolean and integer signals always use nearest-neighbour interpolation.
+        if not (is_boolean_dtype or is_integer_dtype):
+            method = signal._get_applicable_resample_method(method)
+
         # Flatten all dimensions except the time axis so that every resample
         # method can operate on plain 1D slices (one column at a time).
         # Example: shape (20, 2, 3) → reshape(20, -1) → shape (20, 6)
         #          iterating .T yields 6 slices, each shape (20,)
         #          after stacking: (20, 6) → reshape back to (20, 2, 3)
-        if self.value.ndim == 1:
-            dim_cols = [self.value]
+        if signal.value.ndim == 1:
+            dim_cols = [signal.value]
         else:
-            signal_dim_flat = self.value.reshape(self.shape[0], -1)
+            signal_dim_flat = signal.value.reshape(signal.shape[0], -1)
             dim_cols = list(signal_dim_flat.T)
 
         resampled_cols = []
         for values_col in dim_cols:
             if is_boolean_dtype or is_integer_dtype:
                 resampled_col = AresSignal._resample_nearest(
-                    values_col, self.timestamps, timestamps_resampled
+                    values_col, signal.timestamps, timestamps_resampled
                 )
                 method = "nearest"
             elif method == "linear":
                 resampled_col = AresSignal._resample_linear(
-                    values_col, self.timestamps, timestamps_resampled
+                    values_col, signal.timestamps, timestamps_resampled
                 )
             elif method == "cubic":
                 resampled_col = AresSignal._resample_cubic(
-                    values_col, self.timestamps, timestamps_resampled
+                    values_col, signal.timestamps, timestamps_resampled
                 )
             elif method == "windowedsinc":
                 resampled_col = AresSignal._resample_windowedsinc(
                     values_col,
-                    self.timestamps,
+                    signal.timestamps,
                     timestamps_resampled,
-                    self.fs,
+                    signal.fs,
                 )
             else:
                 logger.warning(
@@ -415,9 +467,9 @@ class AresSignal:
         else:
             resampled_value = np.column_stack(resampled_cols)
 
-        if self.value.ndim > 1:
+        if signal.value.ndim > 1:
             resampled_value = resampled_value.reshape(
-                (len(timestamps_resampled),) + self.shape[1:]
+                (len(timestamps_resampled),) + signal.shape[1:]
             )
 
         logger.debug(
@@ -436,14 +488,15 @@ class AresSignal:
     @error_msg(
         exception_msg="Error in ares-data-interface cut function.",
         log=logger,
-        include_args=["start", "end", "mode"],
+        include_args=["start", "end", "mode", "margin"],
     )
     @typechecked
     def cut(
         self,
-        start: np.float32 | int,
-        end: np.float32 | int,
+        start: np.floating | float | int,
+        end: np.floating | float | int,
         mode: str = "time",
+        margin: int = 0,
     ) -> "AresSignal":
         """Cut signal by time or index range.
 
@@ -452,12 +505,14 @@ class AresSignal:
         modified — a new ``AresSignal`` is returned.
 
         Args:
-            start (np.float32 | int): Start time in seconds (if mode='time')
+            start (np.floating | float | int): Start time in seconds (if mode='time')
                 or start sample index (if mode='index').
-            end (np.float32 | int): End time in seconds (if mode='time')
+            end (np.floating | float | int): End time in seconds (if mode='time')
                 or end sample index (if mode='index').
             mode (str): Cutting mode - either 'time' (default) for time-based
                 or 'index' for index-based cutting.
+            margin (int): Number of additional samples to keep on both sides of the
+                range, as far as available. Must be ≥ 0. Defaults to 0.
 
         Returns:
             AresSignal: A new signal with the trimmed timestamps and values.
@@ -470,6 +525,13 @@ class AresSignal:
         else:
             logger.error(f"Invalid cut mode: '{mode}'. Supported: 'time', 'index'.")
             raise ValueError
+
+        if margin < 0:
+            logger.error(f"Invalid cut margin: {margin}. It must not be negative.")
+            raise ValueError
+        elif margin > 0:
+            i = max(i - margin, 0)
+            j = min(j + margin, self.shape[0] - 1)
 
         if i > 0 or j < self.shape[0] - 1:
             logger.debug(
@@ -524,14 +586,12 @@ class AresSignal:
         pad_block = np.repeat(pad_sample[np.newaxis, ...], samples_to_add, axis=0)
         value_aligned = np.concatenate([self.value, pad_block], axis=0)
 
-        sample_period = np.float32(1.0 / self.fs)
+        sample_period = 1.0 / self.fs
 
         timestamps_padding = self.timestamps[-1] + sample_period * np.arange(
-            1, samples_to_add + 1, dtype=np.float32
+            1, samples_to_add + 1
         )
-        timestamps_aligned = np.concatenate(
-            [self.timestamps, timestamps_padding]
-        ).astype(np.float32)
+        timestamps_aligned = np.concatenate([self.timestamps, timestamps_padding])
 
         return AresSignal(
             label=self.label,
@@ -576,8 +636,8 @@ class AresSignal:
             )
             return
 
-        orig = signal_original.value.astype(np.float32).ravel()
-        rt = signal_roundtrip.value.astype(np.float32).ravel()
+        orig = signal_original.value.astype(np.float64).ravel()
+        rt = signal_roundtrip.value.astype(np.float64).ravel()
 
         abs_diff = np.abs(orig - rt)
 

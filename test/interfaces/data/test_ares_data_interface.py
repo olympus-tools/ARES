@@ -39,6 +39,7 @@ import numpy as np
 import pytest
 
 from ares.interface.data.ares_data_interface import AresDataInterface
+from ares.interface.data.ares_data_interface import logger as data_interface_logger
 from ares.interface.data.ares_signal import AresSignal
 from ares.plugins.merge.merge import get_common_source_hash_combinations
 from ares.pydantic_models.workflow_model import DataElement, VStackPatternElement
@@ -209,7 +210,7 @@ class TestAresDataInterfaceCalculateHash:
         assert len(hash_result) == 64
         assert (
             hash_result
-            == "699715526fd228d1e9e952be2c6dfe63b3510fc3814f2906e5d91cacfc574975"
+            == "fbd1ffa8274c8a6e8d39ea8b91eb7e92cfa852c522c6d574482c8dcefd0e5825"
         )
 
     def test_calculate_hash_no_args_raises(self):
@@ -800,3 +801,238 @@ def test_select_by_source_priority_falls_back_without_pipeline_sources(caplog):
     assert selected == [signals[0]]
     assert "source_a" in caplog.text
     assert "source_b" in caplog.text
+
+
+# TEST: AresDataInterface._resample
+def _make_signal_with_dropouts(dropped_samples: list[int]) -> AresSignal:
+    """Create a 10 ms signal of 10 s length whose value is the true sample index.
+
+    Args:
+        dropped_samples (list[int]): Sample indices missing in the recording.
+
+    Returns:
+        AresSignal: Signal without the dropped samples.
+    """
+    sample_index = np.delete(np.arange(1001), dropped_samples)
+    return AresSignal(
+        label="recording",
+        timestamps=sample_index * 0.01,
+        value=sample_index.astype(np.float32),
+    )
+
+
+def test_resample_dropouts_within_tolerance_keep_samples():
+    """Small dropouts within the tolerance must not alter the recorded samples."""
+    signal = _make_signal_with_dropouts([200, 500, 700])
+
+    result = AresDataInterface._resample([signal], stepsize=10, resample_tolerance=5)[0]
+
+    assert np.array_equal(result.value[:998], signal.value)
+    assert np.array_equal(result.value[998:], np.full(3, 1000, dtype=np.float32))
+    assert np.allclose(result.timestamps, np.arange(1001) * 0.01)
+
+
+@pytest.mark.parametrize("resample_tolerance", [None, 0, 5])
+def test_resample_large_gap_keeps_event_time(resample_tolerance):
+    """Events after a gap larger than the tolerance must keep their time.
+
+    Args:
+        resample_tolerance (int | None): Tolerated deviation in samples.
+    """
+    signal = _make_signal_with_dropouts(list(range(300, 500)))
+
+    result = AresDataInterface._resample(
+        [signal], stepsize=10, resample_tolerance=resample_tolerance
+    )[0]
+
+    event_idx = np.argmin(np.abs(result.value - 950))
+    assert result.timestamps[event_idx] == pytest.approx(9.5, abs=1e-5)
+
+
+def test_resample_rounding_errors_do_not_shift_samples():
+    """Signals of one raster stay aligned if their time differs by rounding errors."""
+    timestamps = 20_000 + np.arange(1001) * 0.01
+    value = np.arange(1001, dtype=np.float32)
+    signals = [
+        AresSignal(label="early", timestamps=timestamps, value=value),
+        AresSignal(label="late", timestamps=timestamps + 1e-9, value=value),
+    ]
+
+    result = AresDataInterface._resample(signals, stepsize=10, resample_tolerance=1)
+
+    assert np.array_equal(result[0].value, value)
+    assert np.array_equal(result[1].value, value)
+
+
+@pytest.mark.parametrize("resample_method", ["linear", "cubic"])
+@pytest.mark.parametrize(
+    "start_time, end_time",
+    [
+        pytest.param(0.05, 0.95, id="between_samples"),
+        pytest.param(0.12, 0.18, id="no_sample_in_overlap"),
+    ],
+)
+def test_resample_interpolates_at_overlap_edges(
+    resample_method, start_time, end_time, caplog
+):
+    """Samples outside the overlap must be used to interpolate at its edges.
+
+    Args:
+        resample_method (str): Resample method.
+        start_time (float): Start of the overlap in seconds.
+        end_time (float): End of the overlap in seconds.
+        caplog (pytest.LogCaptureFixture): Enables the accuracy validation.
+    """
+    time_slow = np.arange(11) * 0.1
+    time_fast = np.linspace(start_time, end_time, 7)
+    signals = [
+        AresSignal(label="slow", timestamps=time_slow, value=time_slow * 10),
+        AresSignal(label="fast", timestamps=time_fast, value=time_fast),
+    ]
+
+    with caplog.at_level(logging.DEBUG, logger=data_interface_logger.name):
+        result = AresDataInterface._resample(
+            signals, stepsize=10, resample_method=resample_method
+        )
+
+    assert [signal.label for signal in result] == ["slow", "fast"]
+    assert result[0].timestamps[0] == pytest.approx(start_time)
+    assert result[0].timestamps[-1] == pytest.approx(end_time)
+    assert np.allclose(result[0].value, result[0].timestamps * 10)
+
+
+def test_resample_keeps_signal_with_nan_outside_overlap():
+    """A NaN value outside the overlap must not remove a signal."""
+    time_long = np.arange(301) * 0.01
+    value_long = np.sin(time_long)
+    value_long[250] = np.nan
+    time_short = np.arange(101) * 0.01
+    signals = [
+        AresSignal(label="long", timestamps=time_long, value=value_long),
+        AresSignal(label="short", timestamps=time_short, value=time_short),
+    ]
+
+    result = AresDataInterface._resample(signals, stepsize=10, resample_method="cubic")
+
+    assert [signal.label for signal in result] == ["long", "short"]
+    assert np.allclose(result[0].value, np.sin(time_short))
+
+
+@pytest.mark.parametrize("resample_tolerance", [0, 5, 100])
+def test_resample_interpolates_without_sample_in_overlap(resample_tolerance):
+    """A signal without a sample in the overlap is resampled despite the tolerance.
+
+    Args:
+        resample_tolerance (int): Tolerated deviation in samples.
+    """
+    time_slow = np.arange(3.0)
+    time_fast = 0.5 + np.arange(4) * 0.01
+    signals = [
+        AresSignal(label="slow", timestamps=time_slow, value=time_slow * 10),
+        AresSignal(label="fast", timestamps=time_fast, value=time_fast),
+    ]
+
+    result = AresDataInterface._resample(
+        signals, stepsize=10, resample_tolerance=resample_tolerance
+    )
+
+    assert [signal.label for signal in result] == ["slow", "fast"]
+    assert np.allclose(result[0].timestamps, time_fast)
+    assert np.allclose(result[0].value, time_fast * 10)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.int64])
+@pytest.mark.parametrize("resample_tolerance", [None, 5])
+def test_resample_removes_signals_without_samples(resample_tolerance, dtype, caplog):
+    """A signal without any samples is removed with a warning.
+
+    Args:
+        resample_tolerance (int | None): Tolerated deviation in samples.
+        dtype (type[np.number]): Data type of the signal values.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    time = np.arange(4) * 0.01
+    signals = [
+        AresSignal(
+            label="empty", timestamps=np.array([]), value=np.array([], dtype=dtype)
+        ),
+        AresSignal(label="valid", timestamps=time, value=time),
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        result = AresDataInterface._resample(
+            signals, stepsize=10, resample_tolerance=resample_tolerance
+        )
+
+    assert [signal.label for signal in result] == ["valid"]
+    assert "The signal could not be resampled." in caplog.text
+
+
+# TEST: AresDataInterface._vstack with several time axes
+def _make_stack_signal(label: str, time_offset: float, source: str) -> AresSignal:
+    """Create a 10 ms signal whose inner timestamps are shifted.
+
+    Args:
+        label (str): Signal name.
+        time_offset (float): Shift of all but the first and last timestamp in seconds.
+        source (str): Signal source.
+
+    Returns:
+        AresSignal: Signal with the same start, end, and length for every offset.
+    """
+    timestamps = np.arange(10) * 0.01
+    timestamps[1:-1] += time_offset
+    return AresSignal(
+        label=label, timestamps=timestamps, value=np.arange(10.0), source=source
+    )
+
+
+def test_vstack_warns_if_time_axes_split_stack(caplog):
+    """Signals with different time axes are stacked separately with a warning.
+
+    Args:
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signals = [
+        _make_stack_signal("x_0", 0.0, "a"),
+        _make_stack_signal("x_1", 1e-4, "a"),
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        result = AresDataInterface._vstack(
+            signals, [VStackPatternElement(pattern=r"(x)_\d")]
+        )
+
+    assert [signal.shape for signal in result[2:]] == [(10, 1), (10, 1)]
+    assert "'x' (source 'a') is split into 2 stacks" in caplog.text
+    assert "[['x_0'], ['x_1']]" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "second_offset, second_source",
+    [
+        pytest.param(1e-4, "a", id="complete_stack_per_time_axis"),
+        pytest.param(1e-4, "b", id="different_sources"),
+    ],
+)
+def test_vstack_does_not_warn_for_complete_stacks(second_offset, second_source, caplog):
+    """No warning is logged if every time axis or source has a complete stack.
+
+    Args:
+        second_offset (float): Time shift of the second pair of signals.
+        second_source (str): Source of the second pair of signals.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signals = [
+        _make_stack_signal(label, offset, source)
+        for offset, source in [(0.0, "a"), (second_offset, second_source)]
+        for label in ("x_0", "x_1")
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        result = AresDataInterface._vstack(
+            signals, [VStackPatternElement(pattern=r"(x)_\d")]
+        )
+
+    assert [signal.shape for signal in result[4:]] == [(10, 2), (10, 2)]
+    assert caplog.text == ""

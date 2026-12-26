@@ -31,6 +31,8 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import logging
+
 import numpy as np
 import pytest
 
@@ -62,12 +64,12 @@ def test_ares_signal_init():
 
     assert test_signal.label == "test_signal"
     assert isinstance(test_signal.timestamps, np.ndarray)
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert len(test_signal.timestamps) == 4
     assert isinstance(test_signal.value, np.ndarray)
     assert np.issubdtype(test_signal.value.dtype, np.int64)
     assert len(test_signal.value) == 4
-    assert isinstance(test_signal.fs, np.float32)
+    assert isinstance(test_signal.fs, np.float64)
     assert test_signal.fs == 1
 
 
@@ -100,11 +102,40 @@ def test_ares_signal_init_parametrized(label, timestamps, data):
 
     assert test_signal.label == label
     assert isinstance(test_signal.timestamps, np.ndarray)
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert len(test_signal.timestamps) == data_length
     assert isinstance(test_signal.value, np.ndarray)
     assert len(test_signal.value) == data_length
-    assert isinstance(test_signal.fs, np.float32)
+    assert isinstance(test_signal.fs, np.float64)
+
+
+def test_ares_signal_init_keeps_uneven_timestamps():
+    """Test that gaps and uneven spacing are preserved."""
+    timestamps = np.array([0.0, 1.0, 1.5, 7.0], dtype=np.float32)
+
+    signal = AresSignal(label="gap", timestamps=timestamps, value=np.arange(4))
+
+    assert np.array_equal(signal.timestamps, timestamps)
+
+
+def test_ares_signal_init_keeps_late_timestamps_distinct():
+    """Test that samples 1 ms apart stay distinct at 20,000 s."""
+    timestamps = 20_000 + np.arange(2000) * 0.001
+
+    signal = AresSignal(label="late", timestamps=timestamps, value=np.arange(2000))
+
+    assert np.array_equal(signal.timestamps, timestamps)
+    assert len(np.unique(signal.timestamps)) == 2000
+
+
+def test_ares_signal_init_copies_timestamps():
+    """Test that signals created from one time array do not share it."""
+    timestamps = np.array([0.0, 1.0, 2.0], dtype=np.float32)
+    signal = AresSignal(label="copy", timestamps=timestamps, value=np.arange(3))
+
+    timestamps[0] = -1.0
+
+    assert signal.timestamps[0] == 0.0
 
 
 # TEST: AresSignal input validation
@@ -118,12 +149,12 @@ def test_ares_signal_wrong_timestamps_type():
         value=np.array([1, 2, 3, 4], dtype=np.float32),
     )
 
-    assert np.issubdtype(signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(signal.timestamps.dtype, np.float64)
     assert np.array_equal(signal.timestamps, np.array([1, 2, 3, 4], dtype=np.float32))
 
 
 def test_ares_signal_converts_list_timestamps():
-    """Test that list timestamps are normalized to a float32 NumPy array."""
+    """Test that list timestamps are normalized to a float64 NumPy array."""
     signal = AresSignal(
         label="test_signal",
         timestamps=[0, 1, 2],
@@ -131,8 +162,8 @@ def test_ares_signal_converts_list_timestamps():
     )
 
     assert isinstance(signal.timestamps, np.ndarray)
-    assert signal.timestamps.dtype == np.dtype(np.float32)
-    assert signal.fs == np.float32(1)
+    assert signal.timestamps.dtype == np.dtype(np.float64)
+    assert signal.fs == np.float64(1)
 
 
 def test_ares_signal_wrong_dimension():
@@ -379,39 +410,6 @@ def test_ares_signal_resample_3d():
     assert signal_resampled.value.shape == expected_shape
 
 
-# TEST: AresSignal input validation
-def test_ares_signal_wrong_timestamps_type():
-    """
-    Test if integer timestamps are cast and accepted.
-    """
-    signal = AresSignal(
-        label="test_signal",
-        timestamps=np.array([1, 2, 3, 4], dtype=int),
-        value=np.array([1, 2, 3, 4], dtype=np.float32),
-    )
-
-    assert np.issubdtype(signal.timestamps.dtype, np.float32)
-    assert np.array_equal(signal.timestamps, np.array([1, 2, 3, 4], dtype=np.float32))
-
-
-def test_ares_signal_wrong_dimension():
-    """
-    Test if ValueError is raised for wrong dimension.
-    """
-    with pytest.raises(ValueError):
-        AresSignal(
-            label="test_signal",
-            timestamps=np.array([[1, 2], [3, 4]], dtype=np.float32),
-            value=np.array([1, 2, 3, 4], dtype=np.float32),
-        )
-    with pytest.raises(ValueError):
-        AresSignal(
-            label="test_signal",
-            timestamps=np.array([1, 2, 3, 4], dtype=np.float32),
-            value=np.array([[1, 2], [3, 4]], dtype=np.float32),
-        )
-
-
 def test_ares_signal_resample_nearest_bool():
     """
     Test that bool signals are resampled with nearest-neighbor (not interpolated).
@@ -522,13 +520,13 @@ def test_ares_signal_init_single_timestamp():
     )
 
     assert test_signal.timestamps.shape == (1,)
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert np.array_equal(test_signal.timestamps, np.array([5.0], dtype=np.float32))
 
 
 def test_ares_signal_init_single_timestamp_cast():
     """
-    Test that a single integer timestamp is cast to float32.
+    Test that a single integer timestamp is cast to float64.
     """
     test_signal = AresSignal(
         label="single_cast",
@@ -536,7 +534,7 @@ def test_ares_signal_init_single_timestamp_cast():
         value=np.array([7], dtype=np.float32),
     )
 
-    assert np.issubdtype(test_signal.timestamps.dtype, np.float32)
+    assert np.issubdtype(test_signal.timestamps.dtype, np.float64)
     assert np.array_equal(test_signal.timestamps, np.array([3.0], dtype=np.float32))
 
 
@@ -591,7 +589,241 @@ def test_ares_signal_resample_unsupported_method():
     assert resampled is None
 
 
+# TEST: AresSignal resampling precision
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_ares_signal_resample_keeps_value_precision(method, dtype):
+    """Test that values are calculated in float64 and keep their dtype.
+
+    Args:
+        method (str): Resample method.
+        dtype (type[np.floating]): Data type of the signal values.
+    """
+    latitude = 48.123456789
+    signal = AresSignal(
+        label="latitude",
+        timestamps=np.arange(50.0),
+        value=np.full(50, latitude, dtype=dtype),
+    )
+
+    result = signal.resample(np.arange(0.5, 49.0), method=method)
+
+    assert result.dtype == dtype
+    assert np.allclose(result.value, dtype(latitude), rtol=1e-14, atol=0.0)
+
+
+# TEST: AresSignal resampling with late start time
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+@pytest.mark.parametrize("start_time", [0.0, 5.0, 20_000.0])
+def test_ares_signal_resample_is_independent_of_start_time(method, start_time):
+    """Test that the start time of a signal does not affect the resampled values.
+
+    Args:
+        method (str): Resample method.
+        start_time (float): Time of the first sample in seconds.
+    """
+    time = np.arange(1001) * 0.01
+    time_resampled = np.arange(1, 1999) * 0.005
+    signal = AresSignal(
+        label="sine", timestamps=start_time + time, value=np.sin(2 * np.pi * time)
+    )
+
+    result = signal.resample(start_time + time_resampled, method=method)
+
+    expected = np.sin(2 * np.pi * time_resampled)
+    assert np.allclose(result.value, expected, rtol=0.0, atol=0.01)
+
+
+# TEST: AresSignal resampling with disturbances outside the target range
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+@pytest.mark.parametrize("disturbance", ["nan_value", "gap", "duplicate_time"])
+def test_ares_signal_resample_ignores_distant_samples(method, disturbance, caplog):
+    """Test that disturbances far outside the target range have no effect.
+
+    Args:
+        method (str): Resample method.
+        disturbance (str): Disturbance before and after the target range.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    time = np.arange(301) * 0.01
+    value = np.sin(2 * np.pi * time)
+    time_resampled = 1.0 + np.arange(201) * 0.005
+    expected = AresSignal(label="clean", timestamps=time, value=value).resample(
+        time_resampled, method=method
+    )
+    if disturbance == "nan_value":
+        value[[50, 250]] = np.nan
+    elif disturbance == "gap":
+        time, value = np.delete(time, [50, 250]), np.delete(value, [50, 250])
+    else:
+        time[[50, 250]] = time[[49, 249]]
+    signal = AresSignal(label="disturbed", timestamps=time, value=value)
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(time_resampled, method=method)
+
+    assert result is not None
+    assert np.allclose(result.value, expected.value, rtol=0.0, atol=1e-12)
+    assert np.allclose(
+        result.value, np.sin(2 * np.pi * time_resampled), rtol=0.0, atol=1e-3
+    )
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+def test_ares_signal_resample_empty_target(method):
+    """Test that an empty target time vector returns an empty signal.
+
+    Args:
+        method (str): Resample method.
+    """
+    signal = AresSignal(
+        label="empty", timestamps=np.arange(20.0), value=np.arange(20.0)
+    )
+
+    result = signal.resample(np.array([], dtype=np.float64), method=method)
+
+    assert result.shape == (0,)
+
+
+# TEST: AresSignal resampling fallback to linear
+@pytest.mark.parametrize(
+    "method, timestamps",
+    [
+        pytest.param(
+            "windowedsinc", np.delete(np.arange(101.0), 50), id="single_dropout"
+        ),
+        pytest.param(
+            "windowedsinc", np.delete(np.arange(101.0), range(30, 60)), id="gap"
+        ),
+        pytest.param("windowedsinc", np.cumsum(np.linspace(0.8, 1.2, 101)), id="drift"),
+        pytest.param("windowedsinc", np.zeros(101), id="no_time_progress"),
+        pytest.param("cubic", np.repeat(np.arange(50.0), 2), id="duplicates"),
+    ],
+)
+def test_ares_signal_resample_falls_back_to_linear(method, timestamps, caplog):
+    """Test that unsuitable timestamps are resampled linearly with a warning.
+
+    Args:
+        method (str): Requested resample method.
+        timestamps (np.ndarray): Timestamps the method cannot handle.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signal = AresSignal(
+        label="uneven", timestamps=timestamps, value=np.sin(timestamps * 0.1)
+    )
+    timestamps_resampled = np.linspace(
+        signal.timestamps[0], signal.timestamps[-1], 80, dtype=np.float32
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(timestamps_resampled, method=method)
+
+    expected = signal.resample(timestamps_resampled, method="linear")
+    assert np.array_equal(result.value, expected.value)
+    assert f"instead of '{method}'" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "method, warns", [("linear", False), ("cubic", True), ("windowedsinc", True)]
+)
+@pytest.mark.parametrize("value", [np.array([7.0]), np.array([[7.0, 8.0]])])
+def test_ares_signal_resample_single_sample_keeps_value(value, method, warns, caplog):
+    """Test that the value of a signal with one sample is kept by every method.
+
+    Args:
+        value (np.ndarray): Value of the single sample.
+        method (str): Requested resample method.
+        warns (bool): True if the method falls back to linear with a warning.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signal = AresSignal(label="single", timestamps=np.array([0.5]), value=value)
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(np.array([0.5]), method=method)
+
+    assert np.array_equal(result.value, value)
+    assert ("less than two samples" in caplog.text) == warns
+
+
+def test_ares_signal_resample_windowedsinc_tolerates_jitter(caplog):
+    """Test that normal jitter does not trigger the fallback to linear.
+
+    Args:
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    n_samples = 101
+    jitter = np.random.default_rng(0).uniform(-0.2, 0.2, n_samples)
+    signal = AresSignal(
+        label="jitter",
+        timestamps=np.arange(n_samples) + jitter,
+        value=np.arange(n_samples, dtype=np.float32),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        method = signal._get_applicable_resample_method("windowedsinc")
+
+    assert method == "windowedsinc"
+    assert caplog.text == ""
+
+
+# TEST: AresSignal resampling with duplicate timestamps
+def test_ares_signal_resample_accepts_duplicate_timestamps(caplog):
+    """Test that duplicate timestamps are resampled without a warning.
+
+    Args:
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signal = AresSignal(
+        label="duplicate",
+        timestamps=np.array([0.0, 1.0, 1.0, 2.0]),
+        value=np.array([0.0, 1.0, 1.0, 2.0]),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(np.array([0.5, 1.5]))
+
+    assert np.array_equal(result.value, np.array([0.5, 1.5]))
+    assert caplog.text == ""
+
+
 # TEST: AresSignal cut
+@pytest.mark.parametrize(
+    "start, end, mode, margin, expected",
+    [
+        pytest.param(4.0, 5.0, "time", 0, [4, 5], id="no_margin"),
+        pytest.param(4.0, 5.0, "time", 2, [2, 3, 4, 5, 6, 7], id="time"),
+        pytest.param(4, 5, "index", 2, [2, 3, 4, 5, 6, 7], id="index"),
+        pytest.param(1.0, 8.0, "time", 5, list(range(10)), id="limited_by_signal"),
+        pytest.param(4.2, 4.8, "time", 1, [4, 5], id="no_sample_in_range"),
+    ],
+)
+def test_ares_signal_cut_margin(start, end, mode, margin, expected):
+    """Test that the margin keeps additional samples on both sides.
+
+    Args:
+        start (float | int): Start of the range.
+        end (float | int): End of the range.
+        mode (str): Cutting mode.
+        margin (int): Number of additional samples per side.
+        expected (list[int]): Expected values and timestamps.
+    """
+    signal = AresSignal(label="cut", timestamps=np.arange(10.0), value=np.arange(10))
+
+    result = signal.cut(start=start, end=end, mode=mode, margin=margin)
+
+    assert result.value.tolist() == expected
+    assert result.timestamps.tolist() == expected
+
+
+def test_ares_signal_cut_negative_margin_raises():
+    """Test that a negative margin is rejected."""
+    signal = AresSignal(label="cut", timestamps=np.arange(10.0), value=np.arange(10))
+
+    with pytest.raises(ValueError):
+        signal.cut(start=2.0, end=5.0, margin=-1)
+
+
 def test_ares_signal_cut_by_index():
     """
     Test cutting a signal by sample index range.

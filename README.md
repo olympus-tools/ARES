@@ -179,7 +179,7 @@ Handles time-dependent signal data (e.g., measurement files, time-series). These
 | `label_filter`     | No         | `list[str]` |                     | Filter specific signals by name or pattern.         |
 | `stepsize`         | No         | `int`       |                     | Resampling step size in ms; only allowed for `write`. |
 | `resample_method`  | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling signals; only allowed for `write`. Defaults to `"linear"`. |
-| `resample_tolerance` | No       | `int`       |                     | Number of time steps tolerated as maximum deviation during resampling validation; only allowed for `write`. Must be ≥ 0. |
+| `resample_tolerance` | No       | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling; only allowed for `write`. Must be ≥ 0. |
 | `vstack_pattern` | No | <nobr>`list[str] \| list[dict]`</nobr> | | List of regular expressions to stack signals into arrays. Using the **dict** version enables `signal_name` and `axes`, a list of regex group numbers used as stacking axes. |
 
 #### Parameter Element (`type="parameter"`)
@@ -213,7 +213,7 @@ Executes a compiled dynamic library (e.g., `.dll`, `.so`). This can represent an
 | `vstack_pattern` | No | <nobr>`list[str] \| list[dict]`</nobr> | | List of regular expressions to stack signals into arrays. Using the **dict** version enables `signal_name` and `axes`, a list of regex group numbers used as stacking axes. |
 | `transpose_parameter` | No | `bool` | `false`, `true` | Optional transposing of 2D parameters. `false` is the default and does not transpose; `true` transposes. |
 | `resample_method`  | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling signals. Defaults to `"linear"`. |
-| `resample_tolerance` | No       | `int`       |                     | Number of time steps tolerated as maximum deviation during resampling validation. Must be ≥ 0. |
+| `resample_tolerance` | No       | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling. Must be ≥ 0. |
 
 #### Custom Plugin (`type="plugin"`)
 
@@ -244,7 +244,7 @@ Merges data and parameters from multiple workflow elements by creating all possi
 | `transpose_parameter` | No         | `bool`       | `false`, `true`            | Optional transposing of 2D parameters. `false` is the default and does not transpose; `true` transposes. |
 | `stepsize`                 | No         | `int`       |                     | Resampling step size in ms applied to merged data.  |
 | `resample_method`          | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling merged signals. Defaults to `"linear"`. |
-| `resample_tolerance`       | No         | `int`       |                     | Number of time steps tolerated as maximum deviation during resampling validation. Must be ≥ 0. |
+| `resample_tolerance`       | No         | `int`       |                     | Maximum deviation in number of samples up to which a signal is kept without resampling. Must be ≥ 0. |
 
 ## 7. Examples
 
