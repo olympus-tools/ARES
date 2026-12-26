@@ -44,6 +44,8 @@ from ares.utils.typechecked_dev import typechecked_dev as typechecked
 
 logger = create_logger(name=__name__)
 
+RESAMPLE_RADIUS = 10
+
 
 @dataclass
 @typechecked
@@ -244,7 +246,7 @@ class AresSignal:
         timestamps_source: npt.NDArray[np.float64],
         timestamps_resampled: npt.NDArray[np.float64],
         fs: np.float64,
-        radius: int = 10,
+        radius: int = RESAMPLE_RADIUS,
     ) -> npt.NDArray[np.floating]:
         """Resample using windowed-sinc interpolation (sinc * Hamming window).
 
@@ -260,7 +262,7 @@ class AresSignal:
             timestamps_resampled (npt.NDArray[np.float64]): Target timestamps.
             fs (np.float64): Sample rate of the source signal.
             radius (int): Radius of the window used for sinc resampling. Defaults to
-                10.
+                ``RESAMPLE_RADIUS``.
 
         Returns:
             npt.NDArray[np.floating]: Resampled values with the original signal dtype.
@@ -369,7 +371,8 @@ class AresSignal:
 
         Supports linear, cubic spline, and windowed-sinc interpolation.
         Interpolation is performed independently for each array element.
-        The original signal instance is not modified.
+        The original signal instance is not modified. Only samples within or close to
+        the range of ``timestamps_resampled`` affect the result.
 
         ``timestamps_resampled`` is expected to be an absolute time vector fully contained
         within ``[self.timestamps[0], self.timestamps[-1]]``. No normalization is applied,
@@ -411,42 +414,52 @@ class AresSignal:
             )
             return None
 
+        # Remove distant samples, so that e.g. NaN values or gaps far outside the target
+        # range do not affect the result. The margin is needed to interpolate at the edges.
+        signal = self
+        if len(timestamps_resampled) > 0:
+            signal = self.cut(
+                start=timestamps_resampled[0],
+                end=timestamps_resampled[-1],
+                margin=RESAMPLE_RADIUS,
+            )
+
         # Boolean and integer signals always use nearest-neighbour interpolation.
         if not (is_boolean_dtype or is_integer_dtype):
-            method = self._get_applicable_resample_method(method)
+            method = signal._get_applicable_resample_method(method)
 
         # Flatten all dimensions except the time axis so that every resample
         # method can operate on plain 1D slices (one column at a time).
         # Example: shape (20, 2, 3) → reshape(20, -1) → shape (20, 6)
         #          iterating .T yields 6 slices, each shape (20,)
         #          after stacking: (20, 6) → reshape back to (20, 2, 3)
-        if self.value.ndim == 1:
-            dim_cols = [self.value]
+        if signal.value.ndim == 1:
+            dim_cols = [signal.value]
         else:
-            signal_dim_flat = self.value.reshape(self.shape[0], -1)
+            signal_dim_flat = signal.value.reshape(signal.shape[0], -1)
             dim_cols = list(signal_dim_flat.T)
 
         resampled_cols = []
         for values_col in dim_cols:
             if is_boolean_dtype or is_integer_dtype:
                 resampled_col = AresSignal._resample_nearest(
-                    values_col, self.timestamps, timestamps_resampled
+                    values_col, signal.timestamps, timestamps_resampled
                 )
                 method = "nearest"
             elif method == "linear":
                 resampled_col = AresSignal._resample_linear(
-                    values_col, self.timestamps, timestamps_resampled
+                    values_col, signal.timestamps, timestamps_resampled
                 )
             elif method == "cubic":
                 resampled_col = AresSignal._resample_cubic(
-                    values_col, self.timestamps, timestamps_resampled
+                    values_col, signal.timestamps, timestamps_resampled
                 )
             elif method == "windowedsinc":
                 resampled_col = AresSignal._resample_windowedsinc(
                     values_col,
-                    self.timestamps,
+                    signal.timestamps,
                     timestamps_resampled,
-                    self.fs,
+                    signal.fs,
                 )
             else:
                 logger.warning(
@@ -460,9 +473,9 @@ class AresSignal:
         else:
             resampled_value = np.column_stack(resampled_cols)
 
-        if self.value.ndim > 1:
+        if signal.value.ndim > 1:
             resampled_value = resampled_value.reshape(
-                (len(timestamps_resampled),) + self.shape[1:]
+                (len(timestamps_resampled),) + signal.shape[1:]
             )
 
         logger.debug(
@@ -481,7 +494,7 @@ class AresSignal:
     @error_msg(
         exception_msg="Error in ares-data-interface cut function.",
         log=logger,
-        include_args=["start", "end", "mode"],
+        include_args=["start", "end", "mode", "margin"],
     )
     @typechecked
     def cut(
@@ -489,6 +502,7 @@ class AresSignal:
         start: np.floating | float | int,
         end: np.floating | float | int,
         mode: str = "time",
+        margin: int = 0,
     ) -> "AresSignal":
         """Cut signal by time or index range.
 
@@ -503,6 +517,8 @@ class AresSignal:
                 or end sample index (if mode='index').
             mode (str): Cutting mode - either 'time' (default) for time-based
                 or 'index' for index-based cutting.
+            margin (int): Number of additional samples to keep on both sides of the
+                range, as far as available. Must be ≥ 0. Defaults to 0.
 
         Returns:
             AresSignal: A new signal with the trimmed timestamps and values.
@@ -515,6 +531,13 @@ class AresSignal:
         else:
             logger.error(f"Invalid cut mode: '{mode}'. Supported: 'time', 'index'.")
             raise ValueError
+
+        if margin < 0:
+            logger.error(f"Invalid cut margin: {margin}. It must not be negative.")
+            raise ValueError
+        elif margin > 0:
+            i = max(i - margin, 0)
+            j = min(j + margin, self.shape[0] - 1)
 
         if i > 0 or j < self.shape[0] - 1:
             logger.debug(

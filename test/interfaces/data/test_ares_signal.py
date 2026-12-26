@@ -634,6 +634,58 @@ def test_ares_signal_resample_is_independent_of_start_time(method, start_time):
     assert np.allclose(result.value, expected, rtol=0.0, atol=0.01)
 
 
+# TEST: AresSignal resampling with disturbances outside the target range
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+@pytest.mark.parametrize("disturbance", ["nan_value", "gap", "duplicate_time"])
+def test_ares_signal_resample_ignores_distant_samples(method, disturbance, caplog):
+    """Test that disturbances far outside the target range have no effect.
+
+    Args:
+        method (str): Resample method.
+        disturbance (str): Disturbance before and after the target range.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    time = np.arange(301) * 0.01
+    value = np.sin(2 * np.pi * time)
+    time_resampled = 1.0 + np.arange(201) * 0.005
+    expected = AresSignal(label="clean", timestamps=time, value=value).resample(
+        time_resampled, method=method
+    )
+    if disturbance == "nan_value":
+        value[[50, 250]] = np.nan
+    elif disturbance == "gap":
+        time, value = np.delete(time, [50, 250]), np.delete(value, [50, 250])
+    else:
+        time[[50, 250]] = time[[49, 249]]
+    signal = AresSignal(label="disturbed", timestamps=time, value=value)
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(time_resampled, method=method)
+
+    assert result is not None
+    assert np.allclose(result.value, expected.value, rtol=0.0, atol=1e-12)
+    assert np.allclose(
+        result.value, np.sin(2 * np.pi * time_resampled), rtol=0.0, atol=1e-3
+    )
+    assert caplog.text == ""
+
+
+@pytest.mark.parametrize("method", ["linear", "cubic", "windowedsinc"])
+def test_ares_signal_resample_empty_target(method):
+    """Test that an empty target time vector returns an empty signal.
+
+    Args:
+        method (str): Resample method.
+    """
+    signal = AresSignal(
+        label="empty", timestamps=np.arange(20.0), value=np.arange(20.0)
+    )
+
+    result = signal.resample(np.array([], dtype=np.float64), method=method)
+
+    assert result.shape == (0,)
+
+
 # TEST: AresSignal resampling fallback to linear
 @pytest.mark.parametrize(
     "method, timestamps",
@@ -743,6 +795,42 @@ def test_ares_signal_resample_accepts_duplicate_timestamps(caplog):
 
 
 # TEST: AresSignal cut
+@pytest.mark.parametrize(
+    "start, end, mode, margin, expected",
+    [
+        pytest.param(4.0, 5.0, "time", 0, [4, 5], id="no_margin"),
+        pytest.param(4.0, 5.0, "time", 2, [2, 3, 4, 5, 6, 7], id="time"),
+        pytest.param(4, 5, "index", 2, [2, 3, 4, 5, 6, 7], id="index"),
+        pytest.param(1.0, 8.0, "time", 5, list(range(10)), id="limited_by_signal"),
+        pytest.param(4.2, 4.8, "time", 1, [4, 5], id="no_sample_in_range"),
+    ],
+)
+def test_ares_signal_cut_margin(start, end, mode, margin, expected):
+    """Test that the margin keeps additional samples on both sides.
+
+    Args:
+        start (float | int): Start of the range.
+        end (float | int): End of the range.
+        mode (str): Cutting mode.
+        margin (int): Number of additional samples per side.
+        expected (list[int]): Expected values and timestamps.
+    """
+    signal = AresSignal(label="cut", timestamps=np.arange(10.0), value=np.arange(10))
+
+    result = signal.cut(start=start, end=end, mode=mode, margin=margin)
+
+    assert result.value.tolist() == expected
+    assert result.timestamps.tolist() == expected
+
+
+def test_ares_signal_cut_negative_margin_raises():
+    """Test that a negative margin is rejected."""
+    signal = AresSignal(label="cut", timestamps=np.arange(10.0), value=np.arange(10))
+
+    with pytest.raises(ValueError):
+        signal.cut(start=2.0, end=5.0, margin=-1)
+
+
 def test_ares_signal_cut_by_index():
     """
     Test cutting a signal by sample index range.

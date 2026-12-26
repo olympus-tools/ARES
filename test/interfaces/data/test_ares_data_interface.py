@@ -901,6 +901,23 @@ def test_resample_interpolates_at_overlap_edges(
     assert np.allclose(result[0].value, result[0].timestamps * 10)
 
 
+def test_resample_keeps_signal_with_nan_outside_overlap():
+    """A NaN value outside the overlap must not remove a signal."""
+    time_long = np.arange(301) * 0.01
+    value_long = np.sin(time_long)
+    value_long[250] = np.nan
+    time_short = np.arange(101) * 0.01
+    signals = [
+        AresSignal(label="long", timestamps=time_long, value=value_long),
+        AresSignal(label="short", timestamps=time_short, value=time_short),
+    ]
+
+    result = AresDataInterface._resample(signals, stepsize=10, resample_method="cubic")
+
+    assert [signal.label for signal in result] == ["long", "short"]
+    assert np.allclose(result[0].value, np.sin(time_short))
+
+
 # TEST: AresDataInterface._vstack with several time axes
 def _make_stack_signal(label: str, time_offset: float, source: str) -> AresSignal:
     """Create a 10 ms signal whose inner timestamps are shifted.
