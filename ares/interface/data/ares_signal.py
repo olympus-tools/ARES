@@ -308,6 +308,57 @@ class AresSignal:
 
         return signal_resampled
 
+    @typechecked
+    def _has_even_timestamps(self) -> bool:
+        """Check if the timestamps are evenly spaced, tolerating normal jitter.
+
+        Both the single intervals and the position on the ideal grid may deviate
+        by up to half a time step. The intervals reveal dropouts, the grid reveals
+        deviations that add up over several samples.
+
+        Returns:
+            bool: True if the timestamps are evenly spaced.
+        """
+        if len(self.timestamps) < 2:
+            return True
+
+        intervals = np.diff(self.timestamps)
+        time_step = np.median(intervals)
+        if time_step <= 0:
+            return False
+
+        grid = np.linspace(
+            self.timestamps[0], self.timestamps[-1], len(self.timestamps)
+        )
+        max_deviation = 0.5 * time_step
+        return bool(
+            np.all(np.abs(intervals - time_step) <= max_deviation)
+            and np.all(np.abs(self.timestamps - grid) <= max_deviation)
+        )
+
+    @typechecked
+    def _get_applicable_resample_method(self, method: str) -> str:
+        """Fall back to linear if the timestamps do not suit the resample method.
+
+        Args:
+            method (str): Requested resample method.
+
+        Returns:
+            str: The requested method, or ``"linear"`` if it is not applicable.
+        """
+        if method == "windowedsinc" and not self._has_even_timestamps():
+            reason = "evenly spaced"
+        elif method == "cubic" and np.any(np.diff(self.timestamps) <= 0):
+            reason = "strictly increasing"
+        else:
+            return method
+
+        logger.warning(
+            f"Signal '{self.label}' is resampled with method 'linear' instead of "
+            f"'{method}', since its timestamps are not {reason}."
+        )
+        return "linear"
+
     @safely_run(
         default_return=None,
         exception_msg="The signal could not be resampled.",
@@ -336,7 +387,9 @@ class AresSignal:
                 within the signal's time range, with floating point dtype.
             method (str | None): Resampling method. Supported values are
                 ``"linear"`` (default), ``"windowedsinc"``, and ``"cubic"``.
-                ``None`` uses ``"linear"``.
+                ``None`` uses ``"linear"``. ``"linear"`` is also used, with a
+                warning, if ``"windowedsinc"`` is requested for unevenly spaced
+                or ``"cubic"`` for not strictly increasing timestamps.
 
         Returns:
             AresSignal | None: The resampled signal, or ``None`` if resampling cannot
@@ -356,6 +409,10 @@ class AresSignal:
                 f"Signal '{self.label}' cannot be resampled because dtype '{self.dtype}' is neither numeric nor boolean."
             )
             return None
+
+        # Boolean and integer signals always use nearest-neighbour interpolation.
+        if not (is_boolean_dtype or is_integer_dtype):
+            method = self._get_applicable_resample_method(method)
 
         # Flatten all dimensions except the time axis so that every resample
         # method can operate on plain 1D slices (one column at a time).

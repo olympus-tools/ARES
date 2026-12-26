@@ -31,6 +31,8 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import logging
+
 import numpy as np
 import pytest
 
@@ -608,6 +610,66 @@ def test_ares_signal_resample_unsupported_method():
     )
 
     assert resampled is None
+
+
+# TEST: AresSignal resampling fallback to linear
+@pytest.mark.parametrize(
+    "method, timestamps",
+    [
+        pytest.param(
+            "windowedsinc", np.delete(np.arange(101.0), 50), id="single_dropout"
+        ),
+        pytest.param(
+            "windowedsinc", np.delete(np.arange(101.0), range(30, 60)), id="gap"
+        ),
+        pytest.param("windowedsinc", np.cumsum(np.linspace(0.8, 1.2, 101)), id="drift"),
+        pytest.param("windowedsinc", np.zeros(101), id="no_time_progress"),
+        pytest.param("cubic", np.repeat(np.arange(50.0), 2), id="duplicates"),
+    ],
+)
+def test_ares_signal_resample_falls_back_to_linear(method, timestamps, caplog):
+    """Test that unsuitable timestamps are resampled linearly with a warning.
+
+    Args:
+        method (str): Requested resample method.
+        timestamps (np.ndarray): Timestamps the method cannot handle.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    signal = AresSignal(
+        label="uneven", timestamps=timestamps, value=np.sin(timestamps * 0.1)
+    )
+    timestamps_resampled = np.linspace(
+        signal.timestamps[0], signal.timestamps[-1], 80, dtype=np.float32
+    )
+
+    with caplog.at_level(logging.WARNING):
+        result = signal.resample(timestamps_resampled, method=method)
+
+    expected = signal.resample(timestamps_resampled, method="linear")
+    assert np.array_equal(result.value, expected.value)
+    assert f"instead of '{method}'" in caplog.text
+
+
+@pytest.mark.parametrize("n_samples", [1, 101])
+def test_ares_signal_resample_windowedsinc_tolerates_jitter(n_samples, caplog):
+    """Test that normal jitter does not trigger the fallback to linear.
+
+    Args:
+        n_samples (int): Number of samples of the signal.
+        caplog (pytest.LogCaptureFixture): Captured log output.
+    """
+    jitter = np.random.default_rng(0).uniform(-0.2, 0.2, n_samples)
+    signal = AresSignal(
+        label="jitter",
+        timestamps=np.arange(n_samples) + jitter,
+        value=np.arange(n_samples, dtype=np.float32),
+    )
+
+    with caplog.at_level(logging.WARNING):
+        method = signal._get_applicable_resample_method("windowedsinc")
+
+    assert method == "windowedsinc"
+    assert caplog.text == ""
 
 
 # TEST: AresSignal cut
