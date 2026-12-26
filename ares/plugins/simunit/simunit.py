@@ -210,6 +210,8 @@ class SimUnit:
       libraries that define a variable with the same name. A warning is logged whenever
       a library is loaded after one could not be unloaded, even if they share nothing;
       building with ``-fno-gnu-unique`` avoids the problem.
+      Every further run also leaves another copy in memory until the process ends, which
+      matters for large libraries with many variants.
     - Shared libraries the simulation unit depends on keep their state while anything
       else in the process uses them, e.g. a second open simulation unit. If they
       cannot be unloaded themselves, they keep it for every further run. This is not
