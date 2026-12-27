@@ -54,7 +54,7 @@ def _double(value: int) -> int:
 
 
 # TEST: typechecked_dev
-@pytest.mark.parametrize("env_value", [None, "1"])
+@pytest.mark.parametrize("env_value", [None, "1", "true", ""])
 def test_typechecked_dev_is_off_by_default(monkeypatch, env_value):
     """Functions stay unchanged unless type checking is enabled.
 
@@ -96,7 +96,10 @@ def test_typechecked_dev_is_off_in_frozen_environment(monkeypatch):
     assert typechecked_dev(_double) is _double
 
 
-@pytest.mark.parametrize("env_value, expected", [(None, "False"), ("0", "True")])
+@pytest.mark.parametrize(
+    "env_value, expected",
+    [(None, "False"), ("1", "False"), ("true", "False"), ("", "False"), ("0", "True")],
+)
 def test_typeguard_is_only_loaded_if_enabled(env_value, expected):
     """A normal installation runs ARES and DCMI without loading typeguard.
 

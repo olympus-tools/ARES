@@ -41,7 +41,8 @@ from collections.abc import Callable
 from typing import Any
 
 TYPEGUARD_ENV = "ARES_DISABLE_TYPEGUARD"
-os.environ.setdefault(TYPEGUARD_ENV, "1")
+if os.environ.get(TYPEGUARD_ENV) != "0":
+    os.environ[TYPEGUARD_ENV] = "1"
 
 
 def typechecked_dev(func: Callable[..., Any]) -> Callable[..., Any]:
