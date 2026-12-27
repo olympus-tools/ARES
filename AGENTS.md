@@ -32,8 +32,10 @@ the user explicitly asks for a dependency upgrade.
 - Omit return annotations for functions that return `None`.
 - Decorate functions and methods with `@typechecked`, imported from
   `ares.utils.typechecked_dev` as shown below. Do not import it from `typeguard`
-  directly, otherwise `ARES_DISABLE_TYPEGUARD=1` has no effect. Place it below
-  `@error_msg` or `@safely_run`, so type errors are handled as well.
+  directly, otherwise the type checks cannot be turned off. They are off by
+  default and on in the tests; set `ARES_DISABLE_TYPEGUARD=0` to turn them on for
+  a normal run. Place the decorator below `@error_msg` or `@safely_run`, so type
+  errors are handled as well.
 - Use Pydantic models for structured input validation.
 - Use Google-style docstrings with `Args` and `Returns` sections. Do not
   document raised errors (no `Raises` section).
