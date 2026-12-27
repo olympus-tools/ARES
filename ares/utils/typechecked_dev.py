@@ -40,14 +40,17 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
+TYPEGUARD_ENV = "ARES_DISABLE_TYPEGUARD"
+if os.environ.get(TYPEGUARD_ENV) != "0":
+    os.environ[TYPEGUARD_ENV] = "1"
+
 
 def typechecked_dev(func: Callable[..., Any]) -> Callable[..., Any]:
-    """Applies typeguard's @typechecked only in development mode.
+    """Applies typeguard's @typechecked only if runtime type checking is enabled.
 
-    In production or frozen environments (PyInstaller), this decorator
-    does nothing, allowing the code to run without runtime type checking.
-
-    Use ARES_DISABLE_TYPEGUARD=1 to disable type checking explicitly.
+    Runtime type checking is meant for development and off by default. Set
+    ARES_DISABLE_TYPEGUARD=0 before ARES is imported to enable it, as the tests do. In
+    frozen environments (PyInstaller) it is always off.
 
     Args:
         func (Callable): The function to decorate.
@@ -55,7 +58,7 @@ def typechecked_dev(func: Callable[..., Any]) -> Callable[..., Any]:
     Returns:
         Callable: The decorated function (with or without type checking).
     """
-    if getattr(sys, "frozen", False) or os.environ.get("ARES_DISABLE_TYPEGUARD") == "1":
+    if getattr(sys, "frozen", False) or os.environ.get(TYPEGUARD_ENV) != "0":
         return func
 
     # INFO: Imported lazily so typeguard is not loaded when type checking is disabled.
