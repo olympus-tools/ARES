@@ -173,9 +173,9 @@ Handles time-dependent signal data (e.g., measurement files, time-series). These
 | :----------------- | :--------- | :---------- | :------------------ | :-------------------------------------------------- |
 | `type`             | Yes        | `str`       | `"data"`            | Unique identifier for the element type.             |
 | `mode`             | Yes        | `str`       | `"read"`, `"write"` | Operation mode.                                     |
-| `file_path`        | If `read`  | `list[str]` |                     | Path(s) to input data files or directories. Accepted file format: `.mf4`. Directories are scanned non-recursively — all matching files are included, others are silently skipped. |
+| `file_path`        | If `read`  | `list[str]` |                     | Path(s) to input data files or directories. Accepted file formats: `.mf4`, `.mat`. Directories are scanned non-recursively — all matching files are included, others are silently skipped. |
 | `data`            | If `write` | `list[str]` |                     | List of element names to write to file.             |
-| `output_format`    | If `write` | `str`       | `"mf4"`             | Target file format.                                 |
+| `output_format`    | If `write` | `str`       | `"mf4"`, `"mat"`    | Target file format.                                 |
 | `label_filter`     | No         | `list[str]` |                     | Filter specific signals by name or pattern.         |
 | `stepsize`         | No         | `int`       |                     | Resampling step size in ms; only allowed for `write`. |
 | `resample_method`  | No         | `str`       | `"linear"`, `"cubic"`, `"windowedsinc"` | Interpolation method used when resampling signals; only allowed for `write`. Defaults to `"linear"`. |
@@ -299,7 +299,7 @@ For a detailed explanation of the example applications, please refer to [README.
 ARES is constantly evolving. Future developments will focus on:
 *   **Closed-Loop Simulation**: Enabling feedback loops where the output of a simulation unit influences its own input in subsequent steps.
 *   **Expanded Simulation Support**: Integration of the FMI standard to support Functional Mock-up Units (FMUs).
-*   **Additional Data File Formats**: Support for more data formats (e.g., Parquet, MAT). Note that data sets can temporarily only be output as JSON.
+*   **Additional Data File Formats**: Support for more data formats (e.g., Parquet).
 *   **Parameter Support**: Enabling writing of DCM parameter files (currently not possible).
 *   **Enhanced Plugin System**: More built-in plugins for common tasks like plotting and reporting.
 *   **Performance Optimization**: Parallel execution of independent workflow branches.

@@ -16,6 +16,12 @@ Data
    :show-inheritance:
    :no-index:
 
+.. automodule:: ares.interface.data.mat_handler
+   :members:
+   :undoc-members:
+   :show-inheritance:
+   :no-index:
+
 .. automodule:: ares.interface.data.mf4_handler
    :members:
    :undoc-members:

@@ -49,6 +49,7 @@ from pydantic import (
 class DataFormat(StrEnum):
     """Allowed output formats for data elements."""
 
+    MAT = "mat"
     MF4 = "mf4"
 
 

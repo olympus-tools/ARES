@@ -90,6 +90,7 @@ build-executable: setup-venv
 		--name ares \
 		--paths . \
 		--paths submodules/dcmi \
+		--paths submodules/mati \
 		--copy-metadata ares \
 		--add-data "ares/plugins/simunit/simunit.py$(PATHSEP)ares/plugins/simunit" \
 		--add-data "ares/plugins/simunit/sim_interface.c$(PATHSEP)ares/plugins/simunit" \
@@ -98,6 +99,7 @@ build-executable: setup-venv
 		--hidden-import "ares.pydantic_models.datadictionary_model" \
 		--hidden-import "ares.plugins.simunit.sim_interface" \
 		--hidden-import "dcmi" \
+		--hidden-import "mati" \
 		--exclude-module "readline" \
 		--exclude-module "setuptools" \
 		--exclude-module "packaging" \
