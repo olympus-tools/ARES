@@ -175,6 +175,43 @@ def test_ares_mf4handler_add_explicit():
     assert len(result) == 2, "Exactly two signals should be present."
 
 
+def test_ares_mf4handler_add_updates_available_signals():
+    """add() records each label once in the available-signals set.
+
+    Regression test for the set conversion that left a list-style append()
+    in add(), which raised AttributeError after writing the signals.
+    """
+    timestamps = np.array([0.0, 1.0], dtype=np.float32)
+    first = AresSignal(
+        label="sig_a",
+        timestamps=timestamps,
+        value=np.array([1.0, 2.0], dtype=np.float32),
+        source="source_a",
+    )
+    duplicate = AresSignal(
+        label="sig_a",
+        timestamps=timestamps,
+        value=np.array([3.0, 4.0], dtype=np.float32),
+        source="source_b",
+    )
+    second = AresSignal(
+        label="sig_b",
+        timestamps=timestamps,
+        value=np.array([5.0, 6.0], dtype=np.float32),
+    )
+
+    handler = MF4Handler(file_path=None)
+    handler.add(data=[first])
+    handler.add(data=[duplicate, second])
+
+    assert isinstance(handler._available_signals, set)
+    assert handler._available_signals == {"sig_a", "sig_b"}
+
+    result = handler.get()
+    assert result is not None
+    assert sorted(signal.label for signal in result) == ["sig_a", "sig_a", "sig_b"]
+
+
 def test_ares_mf4handler_add_unequal_lengths_uses_separate_timebases():
     """Test that unequal signal lengths are written on separate timebases."""
     signal_a = AresSignal(
