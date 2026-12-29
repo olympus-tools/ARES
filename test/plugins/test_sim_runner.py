@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import time
 import weakref
@@ -44,8 +45,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from ares.interface.data.ares_data_interface import AresDataInterface
 from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
+from ares.interface.plugin.ares_plugin_interface import AresPluginInterface
 from ares.plugins.simunit import simunit as simunit_module
 from ares.plugins.simunit.sim_interface import (
     GFUNCTYPE,
@@ -54,6 +57,7 @@ from ares.plugins.simunit.sim_interface import (
     SimulationRunner,
 )
 from ares.plugins.simunit.simunit import SimUnit, _StepProgress
+from ares.pydantic_models.workflow_model import SimUnitElement
 
 C_SIM_UNIT = r"""
 #include <stdint.h>
@@ -184,12 +188,65 @@ def _run(
     return {signal.label: signal.value for signal in results}
 
 
+def _build_sim_unit_library(
+    tmp_path: Path,
+    name: str,
+    source: str,
+    dd: dict,
+    *,
+    suffix: str = ".c",
+    compiler: str | None = None,
+) -> Path:
+    """Compiles a custom simulation unit and writes its Data Dictionary."""
+    if compiler is None:
+        compiler = SimulationRunner._get_compiler()
+    if compiler is None:
+        pytest.skip("No compiler available to build the simulation unit.")
+    lib_path = tmp_path / f"{name}.so"
+    src_path = tmp_path / f"{name}.{suffix.lstrip('.')}"
+    src_path.write_text(source)
+    subprocess.run(
+        [compiler, "-shared", "-fPIC", "-O2", "-o", str(lib_path), str(src_path)],
+        check=True,
+        capture_output=True,
+    )
+    lib_path.with_suffix(".dd.json").write_text(json.dumps(dd))
+    return lib_path
+
+
 def _make_sim_unit(
     monkeypatch, tmp_path: Path, lib_path: Path, force: str = "python"
 ) -> SimUnit:
+    """Builds a library-bound unit in this process for testing local helpers.
+
+    Constructing a normal SimUnit spawns a validation process, which is covered by
+    the constructor and public ``run`` tests. Tests that exercise mapping and local
+    execution helpers do not need that extra process per case.
+    """
     monkeypatch.setenv("ARES_SIM_RUNNER", force)
     monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
-    return SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
+    return SimUnit._load_execution_unit(
+        file_path=lib_path,
+        dd_path=lib_path.with_suffix(".dd.json"),
+        dd=None,
+        source_name=None,
+        use_c_runner=force != "python",
+    )
+
+
+def _run_local(
+    sim_unit: SimUnit,
+    n_steps: int = 11,
+    data: list[AresSignal] | None = None,
+    parameters: list[AresParameter] | None = None,
+) -> dict[str, np.ndarray]:
+    """Runs the worker-side execution method without spawning another process."""
+    results = sim_unit._run_local(
+        data=data if data is not None else _inputs(n_steps=n_steps),
+        parameters=parameters if parameters is not None else [],
+        progress_callback=lambda _: None,
+    )
+    return {signal.label: signal.value for signal in results}
 
 
 def test_runner_and_python_loop_are_equivalent(monkeypatch, tmp_path, built_sim_unit):
@@ -209,15 +266,14 @@ def test_runner_and_python_loop_are_equivalent(monkeypatch, tmp_path, built_sim_
     ],
 )
 def test_run_logs_selected_runner(
-    monkeypatch, tmp_path, built_sim_unit, force, runner_name
+    monkeypatch, tmp_path, built_sim_unit, force, runner_name, caplog
 ):
     """The log identifies the runner actually used for the simulation."""
-    messages: list[str] = []
-    monkeypatch.setattr(simunit_module.logger, "info", messages.append)
+    caplog.set_level(logging.INFO, logger="ares.plugins.simunit")
 
     _run(monkeypatch, tmp_path, built_sim_unit, force=force)
 
-    assert any(runner_name in message for message in messages)
+    assert runner_name in caplog.text
 
 
 def test_signal_list_buffer_keeps_buffers_alive():
@@ -354,7 +410,7 @@ def test_scalar_constant_alternative_fills_an_array_parameter(
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
     sim_unit._dd.parameters["g_param_arr"].mapping_alternatives = [5]
 
-    sim_unit.run(data=_inputs(n_steps=3), parameters=[])
+    _run_local(sim_unit, n_steps=3)
 
     assert list(sim_unit._dll_interface["g_param_arr"]) == [5, 5, 5]
 
@@ -380,22 +436,20 @@ def test_unmapped_parameter_gets_no_value_and_warns_once(
 
 
 def test_run_keeps_initial_value_of_unmapped_parameter(
-    monkeypatch, tmp_path, built_sim_unit
+    monkeypatch, tmp_path, built_sim_unit, caplog
 ):
     """Only mapped parameters are written, the others keep the unit's initial value."""
     sim_unit = _make_sim_unit(monkeypatch, tmp_path, built_sim_unit)
-    warnings: list[str] = []
-    monkeypatch.setattr(simunit_module.logger, "warning", warnings.append)
     source = AresParameter(
         label="param_arr_source", value=np.array([1, 2, 3], dtype=np.uint32)
     )
 
-    sim_unit.run(data=_inputs(n_steps=3), parameters=[source])
+    _run_local(sim_unit, n_steps=3, parameters=[source])
 
     assert sim_unit._dll_interface["g_param_keep"].value == 1.0
     assert sim_unit._dll_interface["g_param_const"].value == 3.5
     assert list(sim_unit._dll_interface["g_param_arr"]) == [1, 2, 3]
-    assert any("g_param_keep" in message for message in warnings)
+    assert "g_param_keep" in caplog.text
 
 
 def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_sim_unit):
@@ -410,7 +464,7 @@ def test_c_runner_marks_static_inputs_write_once(monkeypatch, tmp_path, built_si
         return original_run(**kwargs)
 
     monkeypatch.setattr(sim_unit._sim_runner, "run", spy)
-    sim_unit.run(data=_inputs(n_steps=7), parameters=[])
+    _run_local(sim_unit, n_steps=7)
 
     write_once = [binding.write_once for binding in captured["inputs"]]
     assert write_once == [False, True, False, False, True]
@@ -482,7 +536,11 @@ def test_run_does_not_change_dtype_of_provided_signals_and_parameters(
     )
     parameter = AresParameter(label="g_param_keep", value=np.array(2.0))
 
-    sim_unit.run(data=[signal_float, signal_int], parameters=[parameter])
+    _run_local(
+        sim_unit,
+        data=[signal_float, signal_int],
+        parameters=[parameter],
+    )
 
     assert signal_float.value.dtype == np.float64
     assert signal_int.value.dtype == np.int64
@@ -937,6 +995,214 @@ def test_missing_dd_variables_raise_listing_all_of_them(
     monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
 
     with pytest.raises(ValueError, match=r"g_missing_in, g_missing_out"):
+        SimUnit(file_path=built_sim_unit, dd_path=dd_path)
+
+
+ACCUMULATOR_SIM_UNIT = r"""
+#include <stdint.h>
+
+int32_t g_step = 0;
+int32_t g_out = 0;
+static int32_t s_counter = 0;
+
+void ares_simunit(void) {
+  s_counter += g_step;
+  g_out = s_counter;
+}
+"""
+
+ACCUMULATOR_DD = {
+    "signals": {
+        "g_step": {"type": "in", "datatype": "int32", "size": []},
+        "g_out": {"type": "out", "datatype": "int32", "size": []},
+    },
+}
+
+CPP_UNIQUE_SIM_UNIT = r"""
+#include <stdint.h>
+
+inline int ares_shared_state = 0;
+
+extern "C" {
+int32_t g_out = 0;
+
+void ares_simunit(void) {
+  ares_shared_state += 1;
+  g_out = ares_shared_state;
+}
+}
+"""
+
+CPP_UNIQUE_DD = {
+    "signals": {
+        "g_out": {"type": "out", "datatype": "int32", "size": []},
+    },
+}
+
+
+def _run_accumulator(sim_unit: SimUnit, step_values: list[int]) -> np.ndarray:
+    """Runs the accumulator unit for one input series and returns its output."""
+    data = [
+        AresSignal(
+            label="g_step",
+            value=np.array(step_values, dtype=np.int32),
+            timestamps=np.arange(len(step_values), dtype=np.float32),
+        )
+    ]
+    results = sim_unit.run(data=data, parameters=[])
+    return next(signal.value for signal in results if signal.label == "g_out")
+
+
+def test_each_run_uses_a_fresh_process_and_resets_c_state(monkeypatch, tmp_path):
+    """Runs and units sharing one library must not observe each other's C state."""
+    lib_path = _build_sim_unit_library(
+        tmp_path, "accumulator", ACCUMULATOR_SIM_UNIT, ACCUMULATOR_DD
+    )
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    dd_path = lib_path.with_suffix(".dd.json")
+
+    sim_unit = SimUnit(file_path=lib_path, dd_path=dd_path)
+    assert sim_unit._library is None
+    assert sim_unit._dll_interface == {}
+
+    np.testing.assert_array_equal(
+        _run_accumulator(sim_unit, [1, 1, 1]), np.array([1, 2, 3], dtype=np.int32)
+    )
+    np.testing.assert_array_equal(
+        _run_accumulator(sim_unit, [2, 2]), np.array([2, 4], dtype=np.int32)
+    )
+
+    other_unit = SimUnit(file_path=lib_path, dd_path=dd_path)
+    np.testing.assert_array_equal(
+        _run_accumulator(other_unit, [5]), np.array([5], dtype=np.int32)
+    )
+
+
+def test_gnu_unique_symbols_do_not_leak_between_libraries(monkeypatch, tmp_path):
+    """Same-named inline C++ globals are isolated across two loaded libraries."""
+    cpp_compiler = next(
+        (
+            candidate
+            for candidate in ("g++", "clang++", "c++")
+            if shutil.which(candidate) is not None
+        ),
+        None,
+    )
+    if cpp_compiler is None:
+        pytest.skip("No C++ compiler available to build the simulation units.")
+    cpp_compiler = shutil.which(cpp_compiler)
+
+    first_lib = _build_sim_unit_library(
+        tmp_path,
+        "unique_a",
+        CPP_UNIQUE_SIM_UNIT,
+        CPP_UNIQUE_DD,
+        suffix=".cpp",
+        compiler=cpp_compiler,
+    )
+    second_lib = _build_sim_unit_library(
+        tmp_path,
+        "unique_b",
+        CPP_UNIQUE_SIM_UNIT,
+        CPP_UNIQUE_DD,
+        suffix=".cpp",
+        compiler=cpp_compiler,
+    )
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+
+    first_unit = SimUnit(file_path=first_lib, dd_path=first_lib.with_suffix(".dd.json"))
+    second_unit = SimUnit(
+        file_path=second_lib, dd_path=second_lib.with_suffix(".dd.json")
+    )
+
+    for sim_unit in (first_unit, second_unit):
+        results = sim_unit.run(data=None, parameters=[])
+        values = {signal.label: signal.value for signal in results}
+        np.testing.assert_array_equal(values["g_out"], np.array([1], dtype=np.int32))
+
+
+def test_run_forwards_worker_logs_and_owns_progress(monkeypatch, tmp_path, caplog):
+    """Worker logs and 10% progress updates must be processed by the parent."""
+    lib_path = _build_sim_unit_library(
+        tmp_path, "accumulator", ACCUMULATOR_SIM_UNIT, ACCUMULATOR_DD
+    )
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    advances: list[int] = []
+
+    class _RecordingProgress:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+        def advance(self, amount: int = 1):
+            advances.append(amount)
+
+    monkeypatch.setattr(simunit_module, "AresProgress", _RecordingProgress)
+    caplog.set_level(logging.INFO, logger="ares.plugins.simunit")
+    sim_unit = SimUnit(file_path=lib_path, dd_path=lib_path.with_suffix(".dd.json"))
+    caplog.clear()
+
+    _run_accumulator(sim_unit, [1] * 11)
+
+    assert sum(advances) == 11
+    assert "Simulation variant default python loop is active." in caplog.text
+    assert "ares simulation successfully finished." in caplog.text
+    for percentage in range(0, 101, 10):
+        assert f"Simulation progress: {percentage}%" in caplog.text
+
+
+def test_dynamic_plugin_entrypoint_runs_isolated_worker(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """Loading simunit.py under a dynamic plugin module name still works."""
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+    dd_path = built_sim_unit.with_suffix(".dd.json")
+    element = SimUnitElement(
+        name="dynamic-simunit",
+        file_path=built_sim_unit,
+        data_dictionary=dd_path,
+        stepsize=1,
+    )
+    before = set(AresDataInterface.cache)
+
+    AresPluginInterface(element)
+
+    new_hashes = set(AresDataInterface.cache) - before - {"empty_instance_no_hash"}
+    assert len(new_hashes) == 1
+    result_data = AresDataInterface.cache[new_hashes.pop()]
+    result_signals = result_data.get()
+    assert result_signals is not None
+    assert {signal.label for signal in result_signals} == {
+        "g_out1",
+        "g_alias_out",
+        "g_arr_out",
+        "g_inout",
+    }
+
+
+def test_missing_execution_function_fails_on_construction(
+    monkeypatch, tmp_path, built_sim_unit
+):
+    """A declared simulation function missing from the library must fail eagerly."""
+    dd = json.loads(json.dumps(DD))
+    dd["execution_order"]["cyclical"] = ["g_missing_function"]
+    dd_path = built_sim_unit.with_suffix(".dd.json")
+    dd_path.write_text(json.dumps(dd))
+    monkeypatch.setenv("ARES_SIM_RUNNER", "python")
+    monkeypatch.setenv("ARES_CACHE", str(tmp_path / "cache"))
+
+    with pytest.raises(
+        AttributeError, match="Ares simulation function 'g_missing_function' not found"
+    ):
         SimUnit(file_path=built_sim_unit, dd_path=dd_path)
 
 

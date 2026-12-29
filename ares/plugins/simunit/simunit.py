@@ -35,9 +35,8 @@ import copy
 import ctypes
 import json
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from itertools import chain
 from pathlib import Path
 from typing import Any, ClassVar, Literal, NamedTuple, TypeVar
 
@@ -49,6 +48,17 @@ from ares.interface.data.ares_signal import AresSignal
 from ares.interface.parameter.ares_parameter import AresParameter
 from ares.interface.parameter.ares_parameter_interface import AresParamInterface
 from ares.plugins.simunit.sim_interface import SignalBinding, SimulationRunner
+from ares.plugins.simunit.sim_library import (
+    CTYPES,
+    load_library,
+    setup_c_interface,
+    setup_sim_functions,
+)
+from ares.plugins.simunit.sim_process import (
+    WorkerRequest,
+    emit_forwarded_log,
+    run_worker,
+)
 from ares.pydantic_models.datadictionary_model import (
     DataDictionaryModel,
     InModel,
@@ -107,8 +117,67 @@ class MappedSignals:
     static_labels: set[str]
 
 
+def _progress_boundaries(time_steps: int) -> list[int]:
+    """Calculates the step indices at which 10% progress boundaries are reached.
+
+    Args:
+        time_steps (int): Total number of simulation steps.
+
+    Returns:
+        list[int]: Eleven step indices mirroring the C runner's rounding.
+    """
+    return [int(i * (time_steps - 1) / 10 + 0.5) for i in range(11)]
+
+
+class _ProgressNotifier:
+    """Reports 10% boundary step indices from a worker process to the parent."""
+
+    def __init__(self, time_steps: int, callback: Callable[[int], None]):
+        """Initializes the notifier.
+
+        Args:
+            time_steps (int): Total number of simulation steps.
+            callback (Callable[[int], None]): Receives the boundary step index.
+        """
+        self._indices = _progress_boundaries(time_steps)
+        self._step = 0
+        self._completed = 0
+        self._callback = callback
+
+    def advance(self):
+        """Advances by one step and reports completed progress boundaries."""
+        step_idx = self._completed
+        self._completed += 1
+        self._report(step_idx)
+
+    def advance_to(self, step_idx: int):
+        """Advances up to a completed step index and reports boundaries.
+
+        Args:
+            step_idx (int): Zero-based index of the step that just completed.
+        """
+        self._completed = max(self._completed, step_idx + 1)
+        self._report(step_idx)
+
+    def finish(self):
+        """Does nothing; the parent completes its progress bar after the worker exits."""
+
+    def _report(self, step_idx: int):
+        """Sends the step index when a 10% boundary is reached.
+
+        Args:
+            step_idx (int): Zero-based index of the step that just completed.
+        """
+        if self._step >= len(self._indices) or step_idx < self._indices[self._step]:
+            return
+        self._callback(step_idx)
+        self._step += 1
+
+
 class _StepProgress:
     """Tracks progress-bar updates and 10% log messages for both run paths.
+
+    Runs in the parent process while the simulation executes in a fresh worker process.
 
     Only meant to be used inside 'simunit.py'.
     """
@@ -129,7 +198,7 @@ class _StepProgress:
         """
         self._progress = progress
         self._time_steps = time_steps
-        self._indices = [int(i * (time_steps - 1) / 10 + 0.5) for i in range(11)]
+        self._indices = _progress_boundaries(time_steps)
         self._step = 0
         self._completed = 0
         self._timestamps = timestamps
@@ -189,22 +258,24 @@ class _StepProgress:
 class SimUnit:
     """Wrapper for a C shared library simulation unit that manages the full simulation lifecycle.
 
-    Loads and validates the Data Dictionary, maps C global variables to ctypes objects,
-    and provides methods to run the simulation over a sequence of time steps.
+    Loads and validates the Data Dictionary and provides methods to run the simulation over
+    a sequence of time steps. Every run executes in a fresh spawned process, so C/C++
+    globals, unique symbols and dependency state cannot leak between runs or simulation
+    units. The library is never loaded in the parent process.
     """
 
     DATATYPES: ClassVar[dict[str, DataTypeMapping]] = {
-        "float": DataTypeMapping(ctypes.c_float, np.float32),
-        "double": DataTypeMapping(ctypes.c_double, np.float64),
-        "bool": DataTypeMapping(ctypes.c_bool, np.bool_),
-        "int8": DataTypeMapping(ctypes.c_int8, np.int8),
-        "int16": DataTypeMapping(ctypes.c_int16, np.int16),
-        "int32": DataTypeMapping(ctypes.c_int32, np.int32),
-        "int64": DataTypeMapping(ctypes.c_int64, np.int64),
-        "uint8": DataTypeMapping(ctypes.c_uint8, np.uint8),
-        "uint16": DataTypeMapping(ctypes.c_uint16, np.uint16),
-        "uint32": DataTypeMapping(ctypes.c_uint32, np.uint32),
-        "uint64": DataTypeMapping(ctypes.c_uint64, np.uint64),
+        "float": DataTypeMapping(CTYPES["float"], np.float32),
+        "double": DataTypeMapping(CTYPES["double"], np.float64),
+        "bool": DataTypeMapping(CTYPES["bool"], np.bool_),
+        "int8": DataTypeMapping(CTYPES["int8"], np.int8),
+        "int16": DataTypeMapping(CTYPES["int16"], np.int16),
+        "int32": DataTypeMapping(CTYPES["int32"], np.int32),
+        "int64": DataTypeMapping(CTYPES["int64"], np.int64),
+        "uint8": DataTypeMapping(CTYPES["uint8"], np.uint8),
+        "uint16": DataTypeMapping(CTYPES["uint16"], np.uint16),
+        "uint32": DataTypeMapping(CTYPES["uint32"], np.uint32),
+        "uint64": DataTypeMapping(CTYPES["uint64"], np.uint64),
     }
 
     @typechecked
@@ -218,9 +289,8 @@ class SimUnit:
 
         This constructor performs the following steps:
         - Loads and validates the Data Dictionary (DD) from a JSON file
-        - Loads the C shared library (.so, .dll, .dylib)
-        - Maps C global variables to ctypes objects
-        - Sets up the main simulation function
+        - Selects and prepares the C simulation runner
+        - Validates the library in a short-lived child process
         - Stores all configuration parameters as instance variables
 
         Args:
@@ -235,11 +305,91 @@ class SimUnit:
         self._sim_functions_init: list[Any] = []
         self._sim_functions_cyclical: list[Any] = []
         self._sim_runner: SimulationRunner | None = SimulationRunner.load()
-
         self._dd: DataDictionaryModel = self._load_and_validate_dd(dd_path=dd_path)
-        self._library: ctypes.CDLL = self._load_library()
-        self._dll_interface: dict[str, Any] = self._setup_c_interface()
-        self._setup_sim_function()
+        self._library: ctypes.CDLL | None = None
+        self._dll_interface: dict[str, Any] = {}
+        self._validate_library()
+
+    @classmethod
+    @typechecked
+    def _load_execution_unit(
+        cls,
+        file_path: Path,
+        dd_path: Path,
+        dd: DataDictionaryModel | None,
+        source_name: str | None,
+        use_c_runner: bool,
+    ) -> "SimUnit":
+        """Builds an in-process execution unit with its library loaded.
+
+        Only used inside a child process (and by tests of the local execution helpers).
+
+        Args:
+            file_path (Path): Path to the shared library file.
+            dd_path (Path): Path to the Data Dictionary JSON file.
+            dd (DataDictionaryModel | None): Already validated data dictionary.
+            source_name (str | None): Simulation unit source name.
+            use_c_runner (bool): Whether the C simulation runner should be loaded.
+
+        Returns:
+            SimUnit: Instance with library and functions bound.
+        """
+        instance = cls.__new__(cls)
+        instance.file_path = file_path
+        instance.dd_path = dd_path
+        instance.source_name = source_name
+        instance._sim_functions_init = []
+        instance._sim_functions_cyclical = []
+        instance._sim_runner = SimulationRunner.load() if use_c_runner else None
+        instance._dd = dd if dd is not None else instance._load_and_validate_dd(dd_path)
+        instance._library = instance._load_library()
+        instance._dll_interface = instance._setup_c_interface()
+        instance._setup_sim_function()
+        return instance
+
+    @typechecked
+    def _worker_request(
+        self,
+        action: Literal["validate", "run"],
+        data: list[AresSignal] | None = None,
+        parameters: list[AresParameter] | None = None,
+    ) -> WorkerRequest:
+        """Creates the request sent to a fresh worker process.
+
+        Args:
+            action (Literal["validate", "run"]): Worker task.
+            data (list[AresSignal] | None): Input signals for a simulation run.
+            parameters (list[AresParameter] | None): Input parameters for a run.
+
+        Returns:
+            WorkerRequest: Picklable worker request.
+        """
+        return WorkerRequest(
+            action=action,
+            file_path=self.file_path,
+            dd_path=self.dd_path,
+            dd=self._dd,
+            source_name=self.source_name,
+            use_c_runner=self._sim_runner is not None,
+            data=data,
+            parameters=parameters,
+            log_level=logger.getEffectiveLevel(),
+        )
+
+    def _forward_log(self, record_data: dict[str, Any]):
+        """Re-emits a log record forwarded from a worker process.
+
+        Args:
+            record_data (dict[str, Any]): Serialized log record.
+        """
+        emit_forwarded_log(logger, record_data)
+
+    def _validate_library(self):
+        """Validates the library and its symbols in a short-lived child process."""
+        run_worker(
+            self._worker_request(action="validate"),
+            on_log=self._forward_log,
+        )
 
     @error_msg(
         exception_msg="Unexpected error loading data dictionary json-file.",
@@ -289,12 +439,7 @@ class SimUnit:
         Returns:
             ctypes.CDLL: The loaded `ctypes.CDLL` object.
         """
-        library = ctypes.CDLL(self.file_path)
-
-        logger.info(
-            f"Library '{self.file_path}' successfully loaded.",
-        )
-        return library
+        return load_library(self.file_path)
 
     @error_msg(
         exception_msg="Unexpected error during setting up C interface.",
@@ -314,39 +459,7 @@ class SimUnit:
                 are the `ctypes` objects mapped to the DLL's global variables. Empty when the
                 DD declares neither signals nor parameters.
         """
-        dll_interface: dict[str, Any] = {}
-        missing_variables: list[str] = []
-
-        for dd_element_name, dd_element_value in chain(
-            (self._dd.signals or {}).items(), (self._dd.parameters or {}).items()
-        ):
-            datatype = dd_element_value.datatype
-            size = dd_element_value.size
-            ctypes_type = SimUnit.DATATYPES[datatype].ctype
-
-            for dimension in reversed(size):
-                ctypes_type *= dimension
-
-            try:
-                dll_interface[dd_element_name] = ctypes_type.in_dll(
-                    self._library, dd_element_name
-                )
-            except ValueError:
-                # ctypes raises ValueError for symbols the library does not export
-                missing_variables.append(dd_element_name)
-                continue
-            logger.debug(
-                f"Data dictionary variable '{dd_element_name}' defined with datatype '{datatype}' and size '{size}' found successfully in simulation unit.",
-            )
-
-        if missing_variables:
-            raise ValueError(
-                f"Data dictionary variables not found in '{self.file_path}': "
-                f"{', '.join(missing_variables)}"
-            )
-        if not dll_interface:
-            logger.debug("The data dictionary declares no signals or parameters.")
-        return dll_interface
+        return setup_c_interface(self._library, self._dd, self.file_path)
 
     @error_msg(
         exception_msg="An unexpected error occurred while setting up ares simulation function.",
@@ -367,35 +480,10 @@ class SimUnit:
         For each function, it sets the argument types (`argtypes`) and return type (`restype`)
         to ensure correct function calls via `ctypes`.
         """
-
-        if self._dd.execution_order:
-            function_names_init = self._dd.execution_order.initialization
-            function_names_cyclical = self._dd.execution_order.cyclical or [
-                "ares_simunit"
-            ]
-        else:
-            function_names_init = []
-            function_names_cyclical = ["ares_simunit"]
-
-        if function_names_init:
-            for function_name in function_names_init:
-                sim_function = getattr(self._library, function_name)
-                sim_function.argtypes = []
-                sim_function.restype = None
-                self._sim_functions_init.append(sim_function)
-                logger.debug(
-                    f"Ares simulation unit initialization function '{function_name}' successfully set up.",
-                )
-
-        if function_names_cyclical:
-            for function_name in function_names_cyclical:
-                sim_function = getattr(self._library, function_name)
-                sim_function.argtypes = []
-                sim_function.restype = None
-                self._sim_functions_cyclical.append(sim_function)
-                logger.debug(
-                    f"Ares simulation unit cyclical function '{function_name}' successfully set up.",
-                )
+        (
+            self._sim_functions_init,
+            self._sim_functions_cyclical,
+        ) = setup_sim_functions(self._library, self._dd, self.file_path)
 
     @error_msg(
         exception_msg="An unexpected error occurred during execution of ares simulation.",
@@ -408,9 +496,9 @@ class SimUnit:
     ) -> list[AresSignal] | None:
         """Executes the main simulation function over multiple time steps.
 
-        It processes input data, writes it to the C interface, does a consistency check,
-        calls the simulation function for each time step and reads the output back as
-        AresSignal objects. The stepping is done by one of two runners:
+        Each call runs in a fresh spawned process, so the library starts with initial
+        values and no C/C++ state can leak between runs. The stepping inside the worker
+        is done by one of two runners:
         - c-runner:         data handling is done in C (fast, compiler is mandatory)
         - python-runner:    data handling is done in python (slower, compiler not mandatory)
 
@@ -426,6 +514,46 @@ class SimUnit:
         """
         logger.info("Starting ares simulation...")
 
+        if data:
+            timestamps = np.array(data[0].timestamps, dtype=np.float32)
+        else:
+            timestamps = np.zeros((1,), dtype=np.float32)
+        time_steps = len(timestamps)
+
+        request = self._worker_request(action="run", data=data, parameters=parameters)
+        with AresProgress(
+            "Simulation Progress", total=time_steps, percentage=True
+        ) as progress:
+            step_progress = _StepProgress(
+                progress=progress,
+                time_steps=time_steps,
+                timestamps=timestamps,
+            )
+            result = run_worker(
+                request,
+                on_progress=step_progress.advance_to,
+                on_log=self._forward_log,
+            )
+            step_progress.finish()
+        return result
+
+    @typechecked
+    def _run_local(
+        self,
+        data: list[AresSignal] | None,
+        parameters: list[AresParameter] | None,
+        progress_callback: Callable[[int], None],
+    ) -> list[AresSignal]:
+        """Executes one simulation run inside an already loaded worker process.
+
+        Args:
+            data (list[AresSignal] | None): Input signals or None.
+            parameters (list[AresParameter] | None): Input parameters or None.
+            progress_callback (Callable[[int], None]): Receives 10% boundary step indices.
+
+        Returns:
+            list[AresSignal]: Output signals for all time steps.
+        """
         sim_result: dict[str, AresSignal] = {}
         if data:
             timestamps = np.array(data[0].timestamps, dtype=np.float32)
@@ -499,34 +627,30 @@ class SimUnit:
         # running cyclical functions
         if self._sim_functions_cyclical:
             logger.info(f"Running cyclical functions for {time_steps} time steps...")
-            with AresProgress(
-                "Simulation Progress", total=time_steps, percentage=True
-            ) as progress:
-                step_progress = _StepProgress(
-                    progress=progress,
+            step_progress = _ProgressNotifier(
+                time_steps=time_steps,
+                callback=progress_callback,
+            )
+            if self._sim_runner is not None:
+                logger.info("Simulation variant c-runner is active.")
+                self._run_c_runner(
+                    sim_result=sim_result,
+                    mapped_data_dict=mapped_data_dict,
+                    output_signals=output_signals,
                     time_steps=time_steps,
-                    timestamps=timestamps,
+                    progress=step_progress,
+                    static_labels=mapped_data.static_labels,
                 )
-                if self._sim_runner is not None:
-                    logger.info("Simulation variant c-runner is active.")
-                    self._run_c_runner(
-                        sim_result=sim_result,
-                        mapped_data_dict=mapped_data_dict,
-                        output_signals=output_signals,
-                        time_steps=time_steps,
-                        progress=step_progress,
-                        static_labels=mapped_data.static_labels,
-                    )
-                else:
-                    logger.info("Simulation variant default python loop is active.")
-                    self._run_python_runner(
-                        sim_result=sim_result,
-                        mapped_data_dict=mapped_data_dict,
-                        output_signals=output_signals,
-                        time_steps=time_steps,
-                        progress=step_progress,
-                        static_labels=mapped_data.static_labels,
-                    )
+            else:
+                logger.info("Simulation variant default python loop is active.")
+                self._run_python_runner(
+                    sim_result=sim_result,
+                    mapped_data_dict=mapped_data_dict,
+                    output_signals=output_signals,
+                    time_steps=time_steps,
+                    progress=step_progress,
+                    static_labels=mapped_data.static_labels,
+                )
 
         self._interface_consistency_check(interface_dict=sim_result, direction="Output")
 
@@ -540,7 +664,7 @@ class SimUnit:
         mapped_data_dict: dict[str, AresSignal],
         output_signals: list[str],
         time_steps: int,
-        progress: _StepProgress,
+        progress: _StepProgress | _ProgressNotifier,
         static_labels: set[str],
     ):
         """Steps the simulation in Python, copying one time step at a time.
@@ -576,7 +700,7 @@ class SimUnit:
         mapped_data_dict: dict[str, AresSignal],
         output_signals: list[str],
         time_steps: int,
-        progress: _StepProgress,
+        progress: _StepProgress | _ProgressNotifier,
         static_labels: set[str],
     ):
         """Steps the whole time series in one native call via the simulation runner.
