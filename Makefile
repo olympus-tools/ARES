@@ -97,6 +97,9 @@ build-executable: setup-venv
 		--add-data "ares/plugins/merge/merge.py$(PATHSEP)ares/plugins/merge" \
 		--hidden-import "ares.pydantic_models.datadictionary_model" \
 		--hidden-import "ares.plugins.simunit.sim_interface" \
+		--hidden-import "ares.plugins.simunit.sim_library" \
+		--hidden-import "ares.plugins.simunit.sim_process" \
+		--hidden-import "ares.plugins.simunit.simunit" \
 		--hidden-import "dcmi" \
 		--exclude-module "readline" \
 		--exclude-module "setuptools" \

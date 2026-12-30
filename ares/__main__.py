@@ -31,7 +31,10 @@ limitations under the License:
     https://github.com/olympus-tools/ARES/blob/master/LICENSE
 """
 
+import multiprocessing
+
 from ares.cli.ares import cli
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     cli()

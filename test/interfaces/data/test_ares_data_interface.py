@@ -84,12 +84,17 @@ class ConcreteDataInterface(AresDataInterface):
 
 @pytest.fixture(autouse=True)
 def clear_cache():
-    """Clear the flyweight cache before each test."""
+    """Clear the flyweight cache and restore handlers around each test."""
+    original_handlers = AresDataInterface._handlers.copy()
     AresDataInterface.cache.clear()
     AresDataInterface.tmp_hash_lists.clear()
     ConcreteDataInterface.cache.clear()
     ConcreteDataInterface.tmp_hash_lists.clear()
     yield
+    AresDataInterface.cache.clear()
+    AresDataInterface.tmp_hash_lists.clear()
+    AresDataInterface._handlers.clear()
+    AresDataInterface._handlers.update(original_handlers)
 
 
 @dataclass
